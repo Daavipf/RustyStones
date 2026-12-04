@@ -67,6 +67,7 @@ fn main() {
     }
 
     window.set_scroll_polling(true);
+    window.set_focus_polling(true);
 
     let mut last_frame = Instant::now();
     let mut fps_timer = Instant::now();
@@ -136,11 +137,23 @@ fn main() {
                         gl.viewport(0, 0, w, h);
                     }
                 }
+                WindowEvent::Focus(focused) => {
+                    last_cursor = None;
+                    if !focused && window.get_cursor_mode() == CursorMode::Disabled {
+                        window.set_cursor_mode(CursorMode::Normal);
+                    }
+                }
                 WindowEvent::CursorPos(xpos, ypos) => {
                     if window.get_cursor_mode() == CursorMode::Disabled {
                         if let Some((lx, ly)) = last_cursor {
-                            input.mouse_delta_x += (xpos - lx) as f32;
-                            input.mouse_delta_y += (ypos - ly) as f32;
+                            let dx = (xpos - lx) as f32;
+                            let dy = (ypos - ly) as f32;
+
+                            // Ignora saltos sintéticos de reposicionamento (warp) do X11
+                            if dx.abs() < 350.0 && dy.abs() < 350.0 {
+                                input.mouse_delta_x += dx;
+                                input.mouse_delta_y += dy;
+                            }
                         }
                         last_cursor = Some((xpos, ypos));
                     }
