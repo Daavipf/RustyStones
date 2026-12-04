@@ -414,3 +414,254 @@ fn glyph_8x8(c: char) -> [u8; 8] {
         _ => [0x00; 8],
     }
 }
+
+/// Atlas dedicado para ícones de HUD (corações, pernis de fome) e itens (maçã, carne)
+pub struct UiAtlas {
+    pub texture: glow::Texture,
+    uvs: HashMap<String, UvRect>,
+}
+
+impl UiAtlas {
+    pub unsafe fn load(gl: &glow::Context, ui_dir: &Path) -> Result<Self, String> {
+        let _ = fs::create_dir_all(ui_dir);
+        let names = [
+            "heart_full",
+            "heart_half",
+            "heart_empty",
+            "hunger_full",
+            "hunger_half",
+            "hunger_empty",
+            "apple",
+            "cooked_beef",
+        ];
+
+        // Grade 4x4 de tiles 16x16 = 64x64 px
+        let grid = 4u32;
+        let tile_sz = 16u32;
+        let atlas_sz = grid * tile_sz;
+        let mut atlas_img: RgbaImage =
+            ImageBuffer::from_pixel(atlas_sz, atlas_sz, Rgba([0, 0, 0, 0]));
+        let mut uvs = HashMap::new();
+        let inv_grid = 1.0 / grid as f32;
+        let eps = 0.001;
+
+        for (idx, name) in names.iter().enumerate() {
+            let path = ui_dir.join(format!("{}.png", name));
+            let img = if path.exists() {
+                image::open(&path)
+                    .map(|i| {
+                        image::imageops::resize(
+                            &i.to_rgba8(),
+                            tile_sz,
+                            tile_sz,
+                            image::imageops::FilterType::Nearest,
+                        )
+                    })
+                    .unwrap_or_else(|_| generate_ui_fallback_tile(name))
+            } else {
+                let fallback = generate_ui_fallback_tile(name);
+                let _ = fallback.save(&path);
+                fallback
+            };
+
+            let gx = (idx as u32) % grid;
+            let gy = (idx as u32) / grid;
+            image::imageops::replace(
+                &mut atlas_img,
+                &img,
+                (gx * tile_sz) as i64,
+                (gy * tile_sz) as i64,
+            );
+
+            uvs.insert(
+                name.to_string(),
+                UvRect {
+                    u_min: gx as f32 * inv_grid + eps,
+                    v_min: gy as f32 * inv_grid + eps,
+                    u_max: (gx + 1) as f32 * inv_grid - eps,
+                    v_max: (gy + 1) as f32 * inv_grid - eps,
+                },
+            );
+        }
+
+        let texture = gl.create_texture()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MIN_FILTER,
+            glow::NEAREST as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_MAG_FILTER,
+            glow::NEAREST as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_S,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_WRAP_T,
+            glow::CLAMP_TO_EDGE as i32,
+        );
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA as i32,
+            atlas_sz as i32,
+            atlas_sz as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            Some(atlas_img.as_raw()),
+        );
+        gl.bind_texture(glow::TEXTURE_2D, None);
+
+        Ok(Self { texture, uvs })
+    }
+
+    #[inline]
+    pub fn get(&self, name: &str) -> UvRect {
+        self.uvs.get(name).copied().unwrap_or_default()
+    }
+}
+
+fn generate_ui_fallback_tile(name: &str) -> RgbaImage {
+    let mut img: RgbaImage = ImageBuffer::from_pixel(16, 16, Rgba([0, 0, 0, 0]));
+
+    // Máscara 16x16 de coração pixel-art (0 = vazio, 1 = borda preta, 2 = preenchimento, 3 = brilho)
+    const HEART_MASK: [[u8; 16]; 16] = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0],
+        [0, 1, 2, 2, 2, 1, 0, 0, 0, 1, 2, 2, 2, 1, 0, 0],
+        [1, 2, 3, 3, 2, 2, 1, 0, 1, 2, 2, 2, 2, 2, 1, 0],
+        [1, 2, 3, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1, 0],
+        [1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0],
+        [1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0],
+        [0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0],
+        [0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0],
+        [0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 1, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ];
+
+    // Máscara 16x16 de pernil (coxa de carne)
+    const HUNGER_MASK: [[u8; 16]; 16] = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 1, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 1, 2, 3, 2, 2, 2, 2, 1, 0, 0],
+        [0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 1, 0, 0],
+        [0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 1, 0, 0],
+        [0, 0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 2, 1, 0, 0, 0],
+        [0, 0, 0, 0, 1, 2, 2, 2, 2, 2, 1, 1, 0, 0, 0, 0],
+        [0, 0, 0, 1, 3, 3, 2, 1, 1, 1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 1, 3, 3, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1, 3, 3, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ];
+
+    match name {
+        "heart_full" | "heart_half" | "heart_empty" => {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let v = HEART_MASK[y][x];
+                    let color = match v {
+                        1 => Rgba([20, 12, 16, 255]),
+                        2 | 3 => {
+                            let filled = match name {
+                                "heart_full" => true,
+                                "heart_half" => x < 8,
+                                _ => false,
+                            };
+                            if filled {
+                                if v == 3 {
+                                    Rgba([255, 160, 160, 255])
+                                } else {
+                                    Rgba([224, 32, 42, 255])
+                                }
+                            } else {
+                                Rgba([48, 36, 40, 210])
+                            }
+                        }
+                        _ => Rgba([0, 0, 0, 0]),
+                    };
+                    img.put_pixel(x as u32, y as u32, color);
+                }
+            }
+        }
+        "hunger_full" | "hunger_half" | "hunger_empty" => {
+            for y in 0..16 {
+                for x in 0..16 {
+                    let v = HUNGER_MASK[y][x];
+                    let color = match v {
+                        1 => Rgba([32, 20, 12, 255]),
+                        2 => {
+                            let filled = match name {
+                                "hunger_full" => true,
+                                "hunger_half" => x >= 8,
+                                _ => false,
+                            };
+                            if filled {
+                                Rgba([188, 108, 48, 255])
+                            } else {
+                                Rgba([52, 40, 32, 210])
+                            }
+                        }
+                        3 => Rgba([235, 225, 205, 255]), // Osso
+                        _ => Rgba([0, 0, 0, 0]),
+                    };
+                    img.put_pixel(x as u32, y as u32, color);
+                }
+            }
+        }
+        "apple" => {
+            for y in 3..14 {
+                for x in 3..13 {
+                    let dx = x as i32 - 8;
+                    let dy = y as i32 - 8;
+                    if dx * dx + dy * dy <= 22 {
+                        let c = if dx < -1 && dy < -1 {
+                            Rgba([255, 130, 130, 255])
+                        } else {
+                            Rgba([215, 28, 36, 255])
+                        };
+                        img.put_pixel(x, y, c);
+                    }
+                }
+            }
+            img.put_pixel(8, 2, Rgba([110, 70, 30, 255]));
+            img.put_pixel(9, 2, Rgba([60, 175, 50, 255]));
+            img.put_pixel(10, 2, Rgba([60, 175, 50, 255]));
+        }
+        "cooked_beef" => {
+            for y in 4..13 {
+                for x in 2..14 {
+                    let dx = (x as i32 - 8) as f32 / 5.5;
+                    let dy = (y as i32 - 8) as f32 / 3.8;
+                    if dx * dx + dy * dy <= 1.0 {
+                        let c = if (x + y) % 4 == 0 {
+                            Rgba([95, 50, 26, 255])
+                        } else {
+                            Rgba([148, 82, 44, 255])
+                        };
+                        img.put_pixel(x, y, c);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    img
+}

@@ -12,6 +12,14 @@ pub enum BlockId {
     Bedrock = 8,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct BlockProperties {
+    pub solid: bool,
+    pub breakable: bool,
+    pub contact_damage: f32,
+    pub damage_interval: f32,
+}
+
 impl BlockId {
     #[inline]
     pub fn is_solid(self) -> bool {
@@ -59,6 +67,36 @@ impl BlockId {
             BlockId::Air | BlockId::Bedrock => None,
             BlockId::Grass => Some(BlockId::Dirt),
             other => Some(other),
+        }
+    }
+
+    #[inline]
+    pub fn properties(self) -> BlockProperties {
+        match self {
+            BlockId::Air => BlockProperties {
+                solid: false,
+                breakable: false,
+                contact_damage: 0.0,
+                damage_interval: 0.0,
+            },
+            BlockId::Bedrock => BlockProperties {
+                solid: true,
+                breakable: false,
+                contact_damage: 0.0,
+                damage_interval: 0.0,
+            },
+            BlockId::Cactus => BlockProperties {
+                solid: true,
+                breakable: true,
+                contact_damage: 1.0, // Meio coração de dano por contato
+                damage_interval: 0.72,
+            },
+            _ => BlockProperties {
+                solid: true,
+                breakable: true,
+                contact_damage: 0.0,
+                damage_interval: 0.0,
+            },
         }
     }
 }

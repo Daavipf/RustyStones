@@ -19,8 +19,9 @@ pub struct InputState {
     pub sprint: bool,
     pub mouse_delta_x: f32,
     pub mouse_delta_y: f32,
-    pub primary_action: bool,   // Botão esquerdo (quebrar)
-    pub secondary_action: bool, // Botão direito (colocar)
+    pub primary_action: bool,   // Clique esquerdo
+    pub secondary_action: bool, // Clique direito (disparo único)
+    pub secondary_held: bool,   // Botão direito mantido pressionado (comer)
 }
 
 pub trait ChunkStorage {

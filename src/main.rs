@@ -11,7 +11,8 @@ use glow::HasContext;
 use application::mesher::build_chunk_mesh;
 use application::world_service::WorldService;
 use domain::block::BlockId;
-use domain::inventory::{Inventory, ItemId};
+use domain::events::{EventBus, GameEvent};
+use domain::inventory::{FoodType, Inventory, ItemCategory, ItemId};
 use domain::item_drop::DropWorld;
 use domain::physics::Aabb;
 use domain::player::Player;
@@ -85,6 +86,13 @@ fn main() {
     let mut drop_world = DropWorld::new();
     let mut inventory_open = false;
     let mut cursor_screen_pos = (640.0_f32, 360.0_f32);
+    let mut game_events = EventBus::new();
+    let mut damage_flash = 0.0_f32;
+    let spawn_pos = Vec3::new(0.5, spawn_y, 0.5);
+
+    // Itens iniciais de comida para testar o ciclo de fome e regeneração
+    inventory.add_item(ItemId::Food(FoodType::Apple), 4);
+    inventory.add_item(ItemId::Food(FoodType::CookedBeef), 4);
 
     while !window.should_close() {
         let now = Instant::now();
@@ -219,7 +227,9 @@ fn main() {
             }
         }
 
-        // Só lê teclas de movimento quando o inventário estiver fechado
+        damage_flash = (damage_flash - dt * 2.5).max(0.0);
+
+        // Leitura contínua do teclado e botão direito segurado
         if !inventory_open {
             if window.get_key(Key::W) == Action::Press {
                 input.forward += 1.0;
@@ -236,6 +246,7 @@ fn main() {
             input.jump = window.get_key(Key::Space) == Action::Press;
             input.sneak = window.get_key(Key::LeftShift) == Action::Press;
             input.sprint = window.get_key(Key::LeftControl) == Action::Press;
+            input.secondary_held = window.get_mouse_button(MouseButton::Button2) == Action::Press;
         }
 
         // Carrega/descarrega chunks infinitos ao redor do jogador e atualiza malhas
@@ -254,7 +265,21 @@ fn main() {
             }
         }
 
-        player.update(dt, &input, &world);
+        player.update(dt, &input, &world, &mut inventory, &mut game_events);
+
+        // Processa eventos do domínio (Observer / Event-driven)
+        for ev in game_events.drain() {
+            match ev {
+                GameEvent::PlayerDamaged { .. } => {
+                    damage_flash = 1.0;
+                }
+                GameEvent::PlayerDied { .. } => {
+                    player.respawn(spawn_pos);
+                    damage_flash = 1.0;
+                }
+                _ => {}
+            }
+        }
 
         // Atualiza física e atração magnética dos drops
         let player_center = player.position + Vec3::new(0.0, 0.9, 0.0);
@@ -276,31 +301,41 @@ fn main() {
                         hit.block_pos.z,
                         BlockId::Air,
                     );
+                    let center = hit.block_pos.as_vec3() + Vec3::splat(0.5);
                     if let Some(drop_block) = broken.drop_block() {
-                        let center = hit.block_pos.as_vec3() + Vec3::splat(0.5);
                         drop_world.spawn_drop(ItemId::Block(drop_block), 1, center);
+                    }
+                    // Folhas têm chance determinística de dropar uma Maçã
+                    if broken == BlockId::Leaves
+                        && ((hit.block_pos.x.wrapping_mul(31) ^ hit.block_pos.z.wrapping_mul(17))
+                            & 7
+                            == 0)
+                    {
+                        drop_world.spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
                     }
                 }
             } else if input.secondary_action {
                 if let Some(selected_stack) = inventory.selected_stack() {
-                    if let Some(block_to_place) = selected_stack.item.as_block() {
-                        let target = hit.block_pos + hit.face_normal;
-                        let block_aabb = Aabb {
-                            min: target.as_vec3(),
-                            max: target.as_vec3() + Vec3::ONE,
-                        };
-                        let player_aabb = player.current_aabb();
-                        let overlaps_player = player_aabb.min.x < block_aabb.max.x
-                            && player_aabb.max.x > block_aabb.min.x
-                            && player_aabb.min.y < block_aabb.max.y
-                            && player_aabb.max.y > block_aabb.min.y
-                            && player_aabb.min.z < block_aabb.max.z
-                            && player_aabb.max.z > block_aabb.min.z;
+                    if selected_stack.item.category() == ItemCategory::Block {
+                        if let Some(block_to_place) = selected_stack.item.as_block() {
+                            let target = hit.block_pos + hit.face_normal;
+                            let block_aabb = Aabb {
+                                min: target.as_vec3(),
+                                max: target.as_vec3() + Vec3::ONE,
+                            };
+                            let player_aabb = player.current_aabb();
+                            let overlaps_player = player_aabb.min.x < block_aabb.max.x
+                                && player_aabb.max.x > block_aabb.min.x
+                                && player_aabb.min.y < block_aabb.max.y
+                                && player_aabb.max.y > block_aabb.min.y
+                                && player_aabb.min.z < block_aabb.max.z
+                                && player_aabb.max.z > block_aabb.min.z;
 
-                        if !overlaps_player
-                            && world.set_block(target.x, target.y, target.z, block_to_place)
-                        {
-                            inventory.consume_selected_one();
+                            if !overlaps_player
+                                && world.set_block(target.x, target.y, target.z, block_to_place)
+                            {
+                                inventory.consume_selected_one();
+                            }
                         }
                     }
                 }
@@ -328,6 +363,10 @@ fn main() {
                 cursor_screen_pos,
                 &drop_world.drops,
                 &hud_text,
+                player.health.current,
+                player.hunger,
+                player.eat_progress(),
+                damage_flash,
             );
         }
 

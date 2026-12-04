@@ -1,5 +1,7 @@
 pub mod block;
 pub mod chunk;
+pub mod events;
+pub mod health;
 pub mod inventory;
 pub mod item_drop;
 pub mod physics;

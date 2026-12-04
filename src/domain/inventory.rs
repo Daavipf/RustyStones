@@ -5,15 +5,71 @@ pub const HOTBAR_SLOTS: usize = 9;
 pub const TOTAL_SLOTS: usize = 36; // 0..9 = Hotbar, 9..36 = Inventário Interno (3x9)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ItemCategory {
+    Block,
+    Food,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FoodType {
+    Apple,
+    CookedBeef,
+}
+
+impl FoodType {
+    #[inline]
+    pub fn name(self) -> &'static str {
+        match self {
+            FoodType::Apple => "Maca",
+            FoodType::CookedBeef => "Carne Assada",
+        }
+    }
+
+    #[inline]
+    pub fn hunger_restore(self) -> f32 {
+        match self {
+            FoodType::Apple => 4.0,      // 2 pernis
+            FoodType::CookedBeef => 8.0, // 4 pernis
+        }
+    }
+
+    #[inline]
+    pub fn saturation_restore(self) -> f32 {
+        match self {
+            FoodType::Apple => 2.4,
+            FoodType::CookedBeef => 12.8,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ItemId {
     Block(BlockId),
+    Food(FoodType),
 }
 
 impl ItemId {
     #[inline]
+    pub fn category(self) -> ItemCategory {
+        match self {
+            ItemId::Block(_) => ItemCategory::Block,
+            ItemId::Food(_) => ItemCategory::Food,
+        }
+    }
+
+    #[inline]
     pub fn as_block(self) -> Option<BlockId> {
         match self {
             ItemId::Block(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub fn as_food(self) -> Option<FoodType> {
+        match self {
+            ItemId::Food(f) => Some(f),
+            _ => None,
         }
     }
 
@@ -21,6 +77,7 @@ impl ItemId {
     pub fn name(self) -> &'static str {
         match self {
             ItemId::Block(b) => b.name(),
+            ItemId::Food(f) => f.name(),
         }
     }
 }

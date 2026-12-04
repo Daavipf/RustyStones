@@ -7,10 +7,12 @@ use glow::HasContext;
 use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
-use crate::domain::inventory::{Inventory, ItemStack};
+use crate::domain::inventory::{FoodType, Inventory, ItemStack};
 use crate::domain::item_drop::DroppedItem;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
-use crate::infrastructure::texture_loader::{load_bitmap_font, AtlasBuilder, TextureAtlas};
+use crate::infrastructure::texture_loader::{
+    load_bitmap_font, AtlasBuilder, TextureAtlas, UiAtlas,
+};
 
 struct GpuMesh {
     vao: glow::VertexArray,
@@ -109,6 +111,8 @@ pub struct GlRenderer {
     hud_u_font_loc: Option<glow::UniformLocation>,
     hud_vao: glow::VertexArray,
     hud_vbo: glow::Buffer,
+    pub ui_atlas: UiAtlas,
+    hud_u_ui_loc: Option<glow::UniformLocation>,
 }
 
 const VERTEX_SHADER: &str = r#"#version 330 core
@@ -204,11 +208,14 @@ in float v_tex_mode;
 
 uniform sampler2D u_atlas;
 uniform sampler2D u_font;
+uniform sampler2D u_ui;
 
 out vec4 frag_color;
 
 void main() {
-    if (v_tex_mode > 1.5) {
+    if (v_tex_mode > 2.5) {
+        frag_color = texture(u_ui, v_uv) * v_color;
+    } else if (v_tex_mode > 1.5) {
         vec4 glyph = texture(u_font, v_uv);
         frag_color = vec4(v_color.rgb, v_color.a * glyph.a);
     } else if (v_tex_mode > 0.5) {
@@ -253,6 +260,7 @@ impl GlRenderer {
 
         let atlas = builder.build(gl)?;
         let font_texture = load_bitmap_font(gl, Path::new("assets/textures/font.png"))?;
+        let ui_atlas = UiAtlas::load(gl, Path::new("assets/textures/ui"))?;
 
         // 2. Pipeline 3D
         let program = gl.create_program()?;
@@ -342,6 +350,7 @@ impl GlRenderer {
         let hud_u_ortho_loc = gl.get_uniform_location(hud_program, "u_ortho");
         let hud_u_atlas_loc = gl.get_uniform_location(hud_program, "u_atlas");
         let hud_u_font_loc = gl.get_uniform_location(hud_program, "u_font");
+        let hud_u_ui_loc = gl.get_uniform_location(hud_program, "u_ui");
 
         let hud_vao = gl.create_vertex_array()?;
         let hud_vbo = gl.create_buffer()?;
@@ -377,6 +386,8 @@ impl GlRenderer {
             hud_u_font_loc,
             hud_vao,
             hud_vbo,
+            ui_atlas,
+            hud_u_ui_loc,
         })
     }
 
@@ -465,6 +476,10 @@ impl GlRenderer {
         cursor_pos: (f32, f32),
         drops: &[DroppedItem],
         hud_debug_text: &str,
+        health: f32,
+        hunger: f32,
+        eat_progress: f32,
+        damage_flash: f32,
     ) {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
@@ -480,7 +495,6 @@ impl GlRenderer {
             gl.draw_elements(glow::TRIANGLES, gpu.index_count, glow::UNSIGNED_INT, 0);
         }
 
-        // Renderiza os itens dropados no mundo
         self.render_drops(gl, mvp, drops);
 
         if let Some(pos) = selected_block {
@@ -504,6 +518,10 @@ impl GlRenderer {
             inventory_open,
             cursor_pos,
             hud_debug_text,
+            health,
+            hunger,
+            eat_progress,
+            damage_flash,
         );
         gl.bind_vertex_array(None);
     }
@@ -517,6 +535,10 @@ impl GlRenderer {
         inventory_open: bool,
         cursor_pos: (f32, f32),
         hud_debug_text: &str,
+        health: f32,
+        hunger: f32,
+        eat_progress: f32,
+        damage_flash: f32,
     ) {
         let mut verts: Vec<HudVertex> = Vec::with_capacity(1024);
 
@@ -596,11 +618,11 @@ impl GlRenderer {
         // Helper para desenhar ícone + contador numérico de um ItemStack dentro de um slot
         let draw_stack_in_slot =
             |verts: &mut Vec<HudVertex>, sx: f32, sy: f32, size: f32, stack: ItemStack| {
+                let pad = (size * 0.17).floor();
+                let iw = size - pad * 2.0;
                 if let Some(block) = stack.item.as_block() {
                     if block != BlockId::Air {
                         let uv = self.atlas.get_uv(block, BlockFace::South);
-                        let pad = (size * 0.17).floor();
-                        let iw = size - pad * 2.0;
                         push_quad(
                             verts,
                             sx + pad,
@@ -612,7 +634,24 @@ impl GlRenderer {
                             1.0,
                         );
                     }
+                } else if let Some(food) = stack.item.as_food() {
+                    let tile = match food {
+                        FoodType::Apple => "apple",
+                        FoodType::CookedBeef => "cooked_beef",
+                    };
+                    let uv = self.ui_atlas.get(tile);
+                    push_quad(
+                        verts,
+                        sx + pad,
+                        sy + pad,
+                        iw,
+                        iw,
+                        [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
+                        [1.0, 1.0, 1.0, 1.0],
+                        3.0,
+                    );
                 }
+
                 if stack.count > 1 {
                     let count_str = format!("{}", stack.count);
                     let scale = 1.6;
@@ -745,6 +784,103 @@ impl GlRenderer {
             }
         }
 
+        // Barras de Vida (10 corações) e Fome (10 pernis) acima da hotbar
+        let icon_sz = 18.0;
+        let icon_step = 19.0;
+        let bars_y = bar_y - 46.0;
+        let hp_int = health.ceil() as i32;
+        let hunger_int = hunger.ceil() as i32;
+
+        // 10 Corações alinhados à esquerda da hotbar
+        for i in 0..10 {
+            let hx = bar_x + i as f32 * icon_step;
+            let threshold = (i + 1) * 2;
+            let tex_name = if hp_int >= threshold {
+                "heart_full"
+            } else if hp_int == threshold - 1 {
+                "heart_half"
+            } else {
+                "heart_empty"
+            };
+            let uv = self.ui_atlas.get(tex_name);
+            push_quad(
+                &mut verts,
+                hx,
+                bars_y,
+                icon_sz,
+                icon_sz,
+                [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
+                [1.0, 1.0, 1.0, 1.0],
+                3.0,
+            );
+        }
+
+        // 10 Pernis alinhados à direita da hotbar (da direita para a esquerda, como no Minecraft)
+        for i in 0..10 {
+            let fx = (bar_x + bar_w) - (i + 1) as f32 * icon_step;
+            let threshold = (i + 1) * 2;
+            let tex_name = if hunger_int >= threshold {
+                "hunger_full"
+            } else if hunger_int == threshold - 1 {
+                "hunger_half"
+            } else {
+                "hunger_empty"
+            };
+            let uv = self.ui_atlas.get(tex_name);
+            push_quad(
+                &mut verts,
+                fx,
+                bars_y,
+                icon_sz,
+                icon_sz,
+                [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
+                [1.0, 1.0, 1.0, 1.0],
+                3.0,
+            );
+        }
+
+        // Barra de progresso ao comer (1.2s)
+        if eat_progress > 0.0 {
+            let pb_w = 140.0;
+            let pb_h = 8.0;
+            let pb_x = ((width - pb_w) * 0.5).floor();
+            let pb_y = (height * 0.5 + 24.0).floor();
+            push_quad(
+                &mut verts,
+                pb_x,
+                pb_y,
+                pb_w,
+                pb_h,
+                [0.0; 4],
+                [0.1, 0.1, 0.1, 0.8],
+                0.0,
+            );
+            push_quad(
+                &mut verts,
+                pb_x + 1.0,
+                pb_y + 1.0,
+                (pb_w - 2.0) * eat_progress,
+                pb_h - 2.0,
+                [0.0; 4],
+                [0.95, 0.72, 0.2, 0.95],
+                0.0,
+            );
+        }
+
+        // Vinheta vermelha breve ao sofrer dano
+        if damage_flash > 0.0 {
+            push_quad(
+                &mut verts,
+                0.0,
+                0.0,
+                width,
+                height,
+                [0.0; 4],
+                [0.85, 0.05, 0.05, (damage_flash * 0.35).min(0.35)],
+                0.0,
+            );
+        }
+
         // 4. Painel Modal do Inventário (tecla E)
         if inventory_open {
             push_quad(
@@ -847,6 +983,9 @@ impl GlRenderer {
             verts.len() * std::mem::size_of::<HudVertex>(),
         );
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.ui_atlas.texture));
+        gl.uniform_1_i32(self.hud_u_ui_loc.as_ref(), 2);
         gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
 
         gl.active_texture(glow::TEXTURE0);
