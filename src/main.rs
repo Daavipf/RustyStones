@@ -11,6 +11,7 @@ use glow::HasContext;
 use application::mesher::build_chunk_mesh;
 use application::world_service::WorldService;
 use domain::block::BlockId;
+use domain::entity::{EntityWorld, MobKind};
 use domain::events::{EventBus, GameEvent};
 use domain::inventory::{FoodType, Inventory, ItemCategory, ItemId};
 use domain::item_drop::DropWorld;
@@ -61,6 +62,10 @@ fn main() {
 
     let generator = ProceduralWorldGenerator::new(20261204);
     let spawn_y = generator.surface_height_at(0, 0);
+    let generator = ProceduralWorldGenerator::new(20261204);
+    let pig_y = generator.surface_height_at(4, 4);
+    let sheep_y = generator.surface_height_at(-6, 3);
+    let zombie_y = generator.surface_height_at(10, -8);
     let mut world = WorldService::new(generator, 6);
     let mut player = Player::new(Vec3::new(0.5, spawn_y, 0.5));
 
@@ -84,6 +89,10 @@ fn main() {
 
     let mut inventory = Inventory::new();
     let mut drop_world = DropWorld::new();
+    let mut entity_world = EntityWorld::new(20261204);
+    entity_world.spawn(MobKind::Pig, Vec3::new(4.5, pig_y, 4.5));
+    entity_world.spawn(MobKind::Sheep, Vec3::new(-5.5, sheep_y, 3.5));
+    entity_world.spawn(MobKind::Zombie, Vec3::new(10.5, zombie_y, -8.5));
     let mut inventory_open = false;
     let mut cursor_screen_pos = (640.0_f32, 360.0_f32);
     let mut game_events = EventBus::new();
@@ -266,6 +275,7 @@ fn main() {
         }
 
         player.update(dt, &input, &world, &mut inventory, &mut game_events);
+        entity_world.update(dt, &mut player, &world, &mut drop_world, &mut game_events);
 
         // Processa eventos do domínio (Observer / Event-driven)
         for ev in game_events.drain() {
@@ -291,8 +301,16 @@ fn main() {
             None
         };
 
-        if let Some(hit) = hit {
-            if input.primary_action {
+        let hit_entity = if !inventory_open {
+            entity_world.raycast_entity(player.eye_position(), player.look_direction(), 3.8)
+        } else {
+            None
+        };
+
+        if input.primary_action {
+            if let Some((ent_id, _)) = hit_entity {
+                entity_world.damage_entity(ent_id, 4.0, player.position);
+            } else if let Some(hit) = hit {
                 let broken = world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
                 if broken.is_breakable() {
                     world.set_block(
@@ -305,7 +323,6 @@ fn main() {
                     if let Some(drop_block) = broken.drop_block() {
                         drop_world.spawn_drop(ItemId::Block(drop_block), 1, center);
                     }
-                    // Folhas têm chance determinística de dropar uma Maçã
                     if broken == BlockId::Leaves
                         && ((hit.block_pos.x.wrapping_mul(31) ^ hit.block_pos.z.wrapping_mul(17))
                             & 7
@@ -314,7 +331,9 @@ fn main() {
                         drop_world.spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
                     }
                 }
-            } else if input.secondary_action {
+            }
+        } else if input.secondary_action {
+            if let Some(hit) = hit {
                 if let Some(selected_stack) = inventory.selected_stack() {
                     if selected_stack.item.category() == ItemCategory::Block {
                         if let Some(block_to_place) = selected_stack.item.as_block() {
@@ -362,6 +381,7 @@ fn main() {
                 inventory_open,
                 cursor_screen_pos,
                 &drop_world.drops,
+                &entity_world.entities,
                 &hud_text,
                 player.health.current,
                 player.hunger,

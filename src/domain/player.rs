@@ -431,4 +431,25 @@ impl Player {
     pub fn view_matrix(&self) -> Mat4 {
         Mat4::look_to_rh(self.eye_position(), self.look_direction(), Vec3::Y)
     }
+
+    pub fn apply_external_damage(
+        &mut self,
+        amount: f32,
+        source: DamageSource,
+        events: &mut EventBus,
+    ) -> bool {
+        let applied = self.health.damage(amount, source);
+        if applied > 0.0 {
+            events.emit(GameEvent::PlayerDamaged {
+                amount: applied,
+                source,
+                remaining_health: self.health.current,
+            });
+            if self.health.is_dead() {
+                events.emit(GameEvent::PlayerDied { source });
+            }
+            return true;
+        }
+        false
+    }
 }

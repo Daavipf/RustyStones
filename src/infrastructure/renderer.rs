@@ -7,6 +7,7 @@ use glow::HasContext;
 use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
+use crate::domain::entity::{Entity, MobKind};
 use crate::domain::inventory::{FoodType, Inventory, ItemStack};
 use crate::domain::item_drop::DroppedItem;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
@@ -475,6 +476,7 @@ impl GlRenderer {
         inventory_open: bool,
         cursor_pos: (f32, f32),
         drops: &[DroppedItem],
+        entities: &[Entity],
         hud_debug_text: &str,
         health: f32,
         hunger: f32,
@@ -496,6 +498,7 @@ impl GlRenderer {
         }
 
         self.render_drops(gl, mvp, drops);
+        self.render_entities(gl, mvp, entities);
 
         if let Some(pos) = selected_block {
             let model = Mat4::from_translation(pos.as_vec3());
@@ -1058,6 +1061,271 @@ impl GlRenderer {
                     ],
                     local_uv: [0.5, 0.5],
                 });
+            }
+        }
+
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.drop_vbo));
+        let bytes = std::slice::from_raw_parts(
+            verts.as_ptr() as *const u8,
+            verts.len() * std::mem::size_of::<Vertex>(),
+        );
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+        gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
+        gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
+    }
+
+    unsafe fn render_entities(&self, gl: &glow::Context, mvp: Mat4, entities: &[Entity]) {
+        if entities.is_empty() {
+            return;
+        }
+        gl.use_program(Some(self.program));
+        gl.bind_vertex_array(Some(self.drop_vao));
+
+        #[rustfmt::skip]
+        const UNIT_CUBE: [([f32; 3], f32, [f32; 2]); 36] = [
+            ([-0.5, 0.5, 0.5], 1.0, [0.0, 1.0]), ([0.5, 0.5, 0.5], 1.0, [1.0, 1.0]), ([0.5, 0.5, -0.5], 1.0, [1.0, 0.0]),
+            ([0.5, 0.5, -0.5], 1.0, [1.0, 0.0]), ([-0.5, 0.5, -0.5], 1.0, [0.0, 0.0]), ([-0.5, 0.5, 0.5], 1.0, [0.0, 1.0]),
+            ([-0.5, -0.5, -0.5], 0.5, [0.0, 1.0]), ([0.5, -0.5, -0.5], 0.5, [1.0, 1.0]), ([0.5, -0.5, 0.5], 0.5, [1.0, 0.0]),
+            ([0.5, -0.5, 0.5], 0.5, [1.0, 0.0]), ([-0.5, -0.5, 0.5], 0.5, [0.0, 0.0]), ([-0.5, -0.5, -0.5], 0.5, [0.0, 1.0]),
+            ([0.5, -0.5, -0.5], 0.8, [0.0, 1.0]), ([-0.5, -0.5, -0.5], 0.8, [1.0, 1.0]), ([-0.5, 0.5, -0.5], 0.8, [1.0, 0.0]),
+            ([-0.5, 0.5, -0.5], 0.8, [1.0, 0.0]), ([0.5, 0.5, -0.5], 0.8, [0.0, 0.0]), ([0.5, -0.5, -0.5], 0.8, [0.0, 1.0]),
+            ([-0.5, -0.5, 0.5], 0.8, [0.0, 1.0]), ([0.5, -0.5, 0.5], 0.8, [1.0, 1.0]), ([0.5, 0.5, 0.5], 0.8, [1.0, 0.0]),
+            ([0.5, 0.5, 0.5], 0.8, [1.0, 0.0]), ([-0.5, 0.5, 0.5], 0.8, [0.0, 0.0]), ([-0.5, -0.5, 0.5], 0.8, [0.0, 1.0]),
+            ([-0.5, -0.5, -0.5], 0.65, [0.0, 1.0]), ([-0.5, -0.5, 0.5], 0.65, [1.0, 1.0]), ([-0.5, 0.5, 0.5], 0.65, [1.0, 0.0]),
+            ([-0.5, 0.5, 0.5], 0.65, [1.0, 0.0]), ([-0.5, 0.5, -0.5], 0.65, [0.0, 0.0]), ([-0.5, -0.5, -0.5], 0.65, [0.0, 1.0]),
+            ([0.5, -0.5, 0.5], 0.65, [0.0, 1.0]), ([0.5, -0.5, -0.5], 0.65, [1.0, 1.0]), ([0.5, 0.5, -0.5], 0.65, [1.0, 0.0]),
+            ([0.5, 0.5, -0.5], 0.65, [1.0, 0.0]), ([0.5, 0.5, 0.5], 0.65, [0.0, 0.0]), ([0.5, -0.5, 0.5], 0.65, [0.0, 1.0]),
+        ];
+
+        let mut verts = Vec::with_capacity(entities.len() * 36 * 6);
+
+        let mut push_box = |base_pos: Vec3,
+                            rot_y: Quat,
+                            local_offset: Vec3,
+                            part_rot: Quat,
+                            size: Vec3,
+                            block_tex: BlockId,
+                            hurt_tint: f32| {
+            let rect = self.atlas.get_uv(block_tex, BlockFace::South);
+            let world_offset = base_pos + (rot_y * local_offset);
+            let full_rot = rot_y * part_rot;
+            for &(corner, shade, corner_uv) in &UNIT_CUBE {
+                let p = world_offset + (full_rot * (Vec3::from(corner) * size));
+                verts.push(Vertex {
+                    position: p.to_array(),
+                    shade: shade * hurt_tint,
+                    atlas_uv: [
+                        if corner_uv[0] < 0.5 {
+                            rect.u_min
+                        } else {
+                            rect.u_max
+                        },
+                        if corner_uv[1] < 0.5 {
+                            rect.v_min
+                        } else {
+                            rect.v_max
+                        },
+                    ],
+                    local_uv: [0.5, 0.5],
+                });
+            }
+        };
+
+        for ent in entities {
+            // Alinha yaw de forma que +X local aponte na direção de movimento
+            let rot_y = Quat::from_rotation_y(-ent.yaw);
+            let hurt_tint = if ent.health.is_invulnerable() {
+                1.45
+            } else {
+                1.0
+            };
+            let swing = ent.walk_anim_phase.sin() * 0.45;
+
+            match ent.kind {
+                MobKind::Pig => {
+                    let skin = BlockId::Dirt;
+                    // Tronco
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.0, 0.52, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::new(0.95, 0.48, 0.52),
+                        skin,
+                        hurt_tint,
+                    );
+                    // Cabeça
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.55, 0.62, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::new(0.42, 0.42, 0.42),
+                        skin,
+                        hurt_tint,
+                    );
+                    // 4 Patas
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.30, 0.16, 0.16),
+                        Quat::from_rotation_z(swing),
+                        Vec3::new(0.18, 0.32, 0.18),
+                        skin,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.30, 0.16, -0.16),
+                        Quat::from_rotation_z(-swing),
+                        Vec3::new(0.18, 0.32, 0.18),
+                        skin,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(-0.30, 0.16, 0.16),
+                        Quat::from_rotation_z(-swing),
+                        Vec3::new(0.18, 0.32, 0.18),
+                        skin,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(-0.30, 0.16, -0.16),
+                        Quat::from_rotation_z(swing),
+                        Vec3::new(0.18, 0.32, 0.18),
+                        skin,
+                        hurt_tint,
+                    );
+                }
+                MobKind::Sheep => {
+                    let wool = BlockId::Sand;
+                    let face = BlockId::Wood;
+                    // Lã (Tronco)
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.0, 0.72, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::new(1.05, 0.62, 0.62),
+                        wool,
+                        hurt_tint,
+                    );
+                    // Cabeça
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.60, 0.88, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::new(0.38, 0.38, 0.38),
+                        face,
+                        hurt_tint,
+                    );
+                    // 4 Pernas
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.32, 0.24, 0.18),
+                        Quat::from_rotation_z(swing),
+                        Vec3::new(0.18, 0.48, 0.18),
+                        face,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.32, 0.24, -0.18),
+                        Quat::from_rotation_z(-swing),
+                        Vec3::new(0.18, 0.48, 0.18),
+                        face,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(-0.32, 0.24, 0.18),
+                        Quat::from_rotation_z(-swing),
+                        Vec3::new(0.18, 0.48, 0.18),
+                        face,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(-0.32, 0.24, -0.18),
+                        Quat::from_rotation_z(swing),
+                        Vec3::new(0.18, 0.48, 0.18),
+                        face,
+                        hurt_tint,
+                    );
+                }
+                MobKind::Zombie => {
+                    let head_tex = BlockId::Leaves;
+                    let torso_tex = BlockId::Grass;
+                    let legs_tex = BlockId::Stone;
+                    // Cabeça
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.0, 1.56, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::new(0.46, 0.46, 0.46),
+                        head_tex,
+                        hurt_tint,
+                    );
+                    // Tronco
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.0, 1.02, 0.0),
+                        Quat::IDENTITY,
+                        Vec3::new(0.28, 0.62, 0.50),
+                        torso_tex,
+                        hurt_tint,
+                    );
+                    // Braços estendidos para frente (+X)
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.32, 1.20, 0.34),
+                        Quat::IDENTITY,
+                        Vec3::new(0.62, 0.20, 0.20),
+                        head_tex,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.32, 1.20, -0.34),
+                        Quat::IDENTITY,
+                        Vec3::new(0.62, 0.20, 0.20),
+                        head_tex,
+                        hurt_tint,
+                    );
+                    // Pernas articuladas
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.0, 0.36, 0.13),
+                        Quat::from_rotation_z(swing),
+                        Vec3::new(0.22, 0.72, 0.22),
+                        legs_tex,
+                        hurt_tint,
+                    );
+                    push_box(
+                        ent.position,
+                        rot_y,
+                        Vec3::new(0.0, 0.36, -0.13),
+                        Quat::from_rotation_z(-swing),
+                        Vec3::new(0.22, 0.72, 0.22),
+                        legs_tex,
+                        hurt_tint,
+                    );
+                }
             }
         }
 

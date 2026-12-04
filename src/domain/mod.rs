@@ -1,9 +1,11 @@
 pub mod block;
 pub mod chunk;
+pub mod entity;
 pub mod events;
 pub mod health;
 pub mod inventory;
 pub mod item_drop;
+pub mod pathfinding;
 pub mod physics;
 pub mod player;
 pub mod ports;
