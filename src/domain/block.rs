@@ -47,4 +47,18 @@ impl BlockId {
             BlockId::Bedrock => "Rocha Matriz",
         }
     }
+
+    #[inline]
+    pub fn is_breakable(self) -> bool {
+        !matches!(self, BlockId::Air | BlockId::Bedrock)
+    }
+
+    #[inline]
+    pub fn drop_block(self) -> Option<BlockId> {
+        match self {
+            BlockId::Air | BlockId::Bedrock => None,
+            BlockId::Grass => Some(BlockId::Dirt),
+            other => Some(other),
+        }
+    }
 }

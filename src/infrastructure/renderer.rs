@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use glam::{IVec3, Mat4};
+use glam::{IVec3, Mat4, Quat, Vec3};
 use glow::HasContext;
 
 use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
+use crate::domain::inventory::{Inventory, ItemStack};
+use crate::domain::item_drop::DroppedItem;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
 use crate::infrastructure::texture_loader::{load_bitmap_font, AtlasBuilder, TextureAtlas};
 
@@ -26,6 +28,68 @@ struct HudVertex {
     tex_mode: f32, // 0.0 = cor sólida, 1.0 = atlas de blocos, 2.0 = fonte bitmap
 }
 
+pub struct InventoryLayout {
+    pub panel_x: f32,
+    pub panel_y: f32,
+    pub panel_w: f32,
+    pub panel_h: f32,
+    pub slot_size: f32,
+    pub slot_rects: [(f32, f32, f32, f32); 36], // (x, y, w, h) para slots 0..36
+}
+
+impl InventoryLayout {
+    pub fn compute(width: f32, height: f32) -> Self {
+        let cols = 9usize;
+        let slot_size = 46.0;
+        let gap = 6.0;
+        let pad = 16.0;
+        let section_gap = 16.0;
+
+        let panel_w = cols as f32 * slot_size + (cols - 1) as f32 * gap + pad * 2.0;
+        let panel_h = 34.0 + 4.0 * slot_size + 3.0 * gap + section_gap + pad;
+        let panel_x = ((width - panel_w) * 0.5).floor();
+        let panel_y = ((height - panel_h) * 0.5).floor();
+
+        let mut slot_rects = [(0.0, 0.0, 0.0, 0.0); 36];
+
+        // Slots 9..36: Grade interna 3x9 (de cima para baixo)
+        let grid_start_y = panel_y + 34.0;
+        for row in 0..3 {
+            for col in 0..cols {
+                let idx = 9 + row * cols + col;
+                let sx = panel_x + pad + col as f32 * (slot_size + gap);
+                let sy = grid_start_y + row as f32 * (slot_size + gap);
+                slot_rects[idx] = (sx, sy, slot_size, slot_size);
+            }
+        }
+
+        // Slots 0..9: Hotbar na base do painel do inventário
+        let hotbar_y = grid_start_y + 3.0 * (slot_size + gap) + section_gap - gap;
+        for col in 0..cols {
+            let sx = panel_x + pad + col as f32 * (slot_size + gap);
+            slot_rects[col] = (sx, hotbar_y, slot_size, slot_size);
+        }
+
+        Self {
+            panel_x,
+            panel_y,
+            panel_w,
+            panel_h,
+            slot_size,
+            slot_rects,
+        }
+    }
+
+    pub fn slot_at(&self, mx: f32, my: f32) -> Option<usize> {
+        for (i, &(x, y, w, h)) in self.slot_rects.iter().enumerate() {
+            if mx >= x && mx <= x + w && my >= y && my <= y + h {
+                return Some(i);
+            }
+        }
+        None
+    }
+}
+
 pub struct GlRenderer {
     program: glow::Program,
     u_mvp_loc: Option<glow::UniformLocation>,
@@ -33,6 +97,8 @@ pub struct GlRenderer {
     meshes: HashMap<ChunkCoord, GpuMesh>,
     pub atlas: TextureAtlas,
     font_texture: glow::Texture,
+    drop_vao: glow::VertexArray,
+    drop_vbo: glow::Buffer,
     line_program: glow::Program,
     line_u_mvp_loc: Option<glow::UniformLocation>,
     box_vao: glow::VertexArray,
@@ -210,6 +276,22 @@ impl GlRenderer {
         let u_mvp_loc = gl.get_uniform_location(program, "u_mvp");
         let u_atlas_loc = gl.get_uniform_location(program, "u_atlas");
 
+        // VAO/VBO dinâmico para itens dropados no mundo (reutiliza o layout de Vertex)
+        let drop_vao = gl.create_vertex_array()?;
+        let drop_vbo = gl.create_buffer()?;
+        gl.bind_vertex_array(Some(drop_vao));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(drop_vbo));
+        let stride = std::mem::size_of::<Vertex>() as i32;
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 1, glow::FLOAT, false, stride, 12);
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 16);
+        gl.enable_vertex_attrib_array(3);
+        gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, stride, 24);
+        gl.bind_vertex_array(None);
+
         // 3. Pipeline Wireframe
         let line_program = gl.create_program()?;
         let lvs = Self::compile_shader(gl, glow::VERTEX_SHADER, LINE_VERTEX_SHADER)?;
@@ -283,6 +365,8 @@ impl GlRenderer {
             meshes: HashMap::new(),
             atlas,
             font_texture,
+            drop_vao,
+            drop_vbo,
             line_program,
             line_u_mvp_loc,
             box_vao,
@@ -376,8 +460,10 @@ impl GlRenderer {
         mvp: Mat4,
         selected_block: Option<IVec3>,
         viewport_size: (f32, f32),
-        hotbar: &[BlockId],
-        selected_slot: usize,
+        inventory: &Inventory,
+        inventory_open: bool,
+        cursor_pos: (f32, f32),
+        drops: &[DroppedItem],
         hud_debug_text: &str,
     ) {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
@@ -393,6 +479,9 @@ impl GlRenderer {
             gl.bind_vertex_array(Some(gpu.vao));
             gl.draw_elements(glow::TRIANGLES, gpu.index_count, glow::UNSIGNED_INT, 0);
         }
+
+        // Renderiza os itens dropados no mundo
+        self.render_drops(gl, mvp, drops);
 
         if let Some(pos) = selected_block {
             let model = Mat4::from_translation(pos.as_vec3());
@@ -411,8 +500,9 @@ impl GlRenderer {
             gl,
             viewport_size.0,
             viewport_size.1,
-            hotbar,
-            selected_slot,
+            inventory,
+            inventory_open,
+            cursor_pos,
             hud_debug_text,
         );
         gl.bind_vertex_array(None);
@@ -423,8 +513,9 @@ impl GlRenderer {
         gl: &glow::Context,
         width: f32,
         height: f32,
-        hotbar: &[BlockId],
-        selected_slot: usize,
+        inventory: &Inventory,
+        inventory_open: bool,
+        cursor_pos: (f32, f32),
         hud_debug_text: &str,
     ) {
         let mut verts: Vec<HudVertex> = Vec::with_capacity(1024);
@@ -472,12 +563,11 @@ impl GlRenderer {
                          color: [f32; 4]| {
             let advance = 8.0 * scale;
             for byte in text.bytes() {
-                if byte >= 32 && byte < 127 {
+                if (32..127).contains(&byte) {
                     let gx = (byte % 16) as f32 / 16.0;
                     let gy = (byte / 16) as f32 / 8.0;
                     let gw = 1.0 / 16.0;
                     let gh = 1.0 / 8.0;
-                    // Sombra sutil do texto
                     push_quad(
                         verts,
                         x + scale,
@@ -503,6 +593,41 @@ impl GlRenderer {
             }
         };
 
+        // Helper para desenhar ícone + contador numérico de um ItemStack dentro de um slot
+        let draw_stack_in_slot =
+            |verts: &mut Vec<HudVertex>, sx: f32, sy: f32, size: f32, stack: ItemStack| {
+                if let Some(block) = stack.item.as_block() {
+                    if block != BlockId::Air {
+                        let uv = self.atlas.get_uv(block, BlockFace::South);
+                        let pad = (size * 0.17).floor();
+                        let iw = size - pad * 2.0;
+                        push_quad(
+                            verts,
+                            sx + pad,
+                            sy + pad,
+                            iw,
+                            iw,
+                            [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
+                            [1.0, 1.0, 1.0, 1.0],
+                            1.0,
+                        );
+                    }
+                }
+                if stack.count > 1 {
+                    let count_str = format!("{}", stack.count);
+                    let scale = 1.6;
+                    let text_w = count_str.len() as f32 * 8.0 * scale;
+                    draw_text(
+                        verts,
+                        &count_str,
+                        sx + size - text_w - 3.0,
+                        sy + size - 8.0 * scale - 2.0,
+                        scale,
+                        [1.0, 1.0, 1.0, 1.0],
+                    );
+                }
+            };
+
         // 1. Texto HUD superior esquerdo (FPS e Coordenadas)
         draw_text(
             &mut verts,
@@ -513,31 +638,34 @@ impl GlRenderer {
             [1.0, 1.0, 1.0, 0.95],
         );
 
-        // 2. Mira (Crosshair) centralizada
-        let cx = (width * 0.5).floor();
-        let cy = (height * 0.5).floor();
-        push_quad(
-            &mut verts,
-            cx - 9.0,
-            cy - 1.0,
-            18.0,
-            2.0,
-            [0.0; 4],
-            [0.95, 0.95, 0.95, 0.85],
-            0.0,
-        );
-        push_quad(
-            &mut verts,
-            cx - 1.0,
-            cy - 9.0,
-            2.0,
-            18.0,
-            [0.0; 4],
-            [0.95, 0.95, 0.95, 0.85],
-            0.0,
-        );
+        // 2. Mira (Crosshair) centralizada (somente quando o inventário estiver fechado)
+        if !inventory_open {
+            let cx = (width * 0.5).floor();
+            let cy = (height * 0.5).floor();
+            push_quad(
+                &mut verts,
+                cx - 9.0,
+                cy - 1.0,
+                18.0,
+                2.0,
+                [0.0; 4],
+                [0.95, 0.95, 0.95, 0.85],
+                0.0,
+            );
+            push_quad(
+                &mut verts,
+                cx - 1.0,
+                cy - 9.0,
+                2.0,
+                18.0,
+                [0.0; 4],
+                [0.95, 0.95, 0.95, 0.85],
+                0.0,
+            );
+        }
 
-        // 3. Hotbar texturizada com a textura real de cada bloco do Atlas
+        // 3. Hotbar na parte inferior da tela (conectada aos 9 primeiros slots do Inventory)
+        let hotbar = inventory.hotbar_slice();
         let slot_size = 48.0;
         let slot_gap = 6.0;
         let padding = 6.0;
@@ -558,11 +686,11 @@ impl GlRenderer {
             0.0,
         );
 
-        for (i, &block) in hotbar.iter().enumerate() {
+        for (i, slot_opt) in hotbar.iter().enumerate() {
             let sx = bar_x + padding + i as f32 * (slot_size + slot_gap);
             let sy = bar_y + padding;
 
-            if i == selected_slot {
+            if i == inventory.selected_hotbar {
                 push_quad(
                     &mut verts,
                     sx - 3.0,
@@ -586,38 +714,25 @@ impl GlRenderer {
                 0.0,
             );
 
-            if block != BlockId::Air {
-                let uv = self.atlas.get_uv(block, BlockFace::South);
-                let icon_pad = 8.0;
-                let iw = slot_size - icon_pad * 2.0;
-                push_quad(
-                    &mut verts,
-                    sx + icon_pad,
-                    sy + icon_pad,
-                    iw,
-                    iw,
-                    [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
-                    [1.0, 1.0, 1.0, 1.0],
-                    1.0,
-                );
-
-                // Número do atalho do slot (1, 2, 3...)
-                let slot_num = format!("{}", i + 1);
-                draw_text(
-                    &mut verts,
-                    &slot_num,
-                    sx + 4.0,
-                    sy + 3.0,
-                    1.5,
-                    [0.9, 0.9, 0.9, 0.9],
-                );
+            if let Some(stack) = *slot_opt {
+                draw_stack_in_slot(&mut verts, sx, sy, slot_size, stack);
             }
+
+            let slot_num = format!("{}", i + 1);
+            draw_text(
+                &mut verts,
+                &slot_num,
+                sx + 4.0,
+                sy + 3.0,
+                1.4,
+                [0.85, 0.85, 0.85, 0.85],
+            );
         }
 
-        // Nome do bloco selecionado acima da hotbar
-        if let Some(&active_block) = hotbar.get(selected_slot) {
-            if active_block != BlockId::Air {
-                let label = active_block.name();
+        // Nome do item selecionado acima da hotbar
+        if !inventory_open {
+            if let Some(active_stack) = inventory.selected_stack() {
+                let label = active_stack.item.name();
                 let label_w = label.len() as f32 * 16.0;
                 draw_text(
                     &mut verts,
@@ -626,6 +741,85 @@ impl GlRenderer {
                     bar_y - 24.0,
                     2.0,
                     [1.0, 1.0, 1.0, 0.95],
+                );
+            }
+        }
+
+        // 4. Painel Modal do Inventário (tecla E)
+        if inventory_open {
+            push_quad(
+                &mut verts,
+                0.0,
+                0.0,
+                width,
+                height,
+                [0.0; 4],
+                [0.0, 0.0, 0.0, 0.58],
+                0.0,
+            );
+
+            let layout = InventoryLayout::compute(width, height);
+            push_quad(
+                &mut verts,
+                layout.panel_x,
+                layout.panel_y,
+                layout.panel_w,
+                layout.panel_h,
+                [0.0; 4],
+                [0.14, 0.14, 0.17, 0.96],
+                0.0,
+            );
+            draw_text(
+                &mut verts,
+                "INVENTARIO (E PARA FECHAR)",
+                layout.panel_x + 16.0,
+                layout.panel_y + 10.0,
+                1.6,
+                [0.92, 0.92, 0.95, 1.0],
+            );
+
+            let hovered = layout.slot_at(cursor_pos.0, cursor_pos.1);
+
+            for (idx, &(sx, sy, sw, sh)) in layout.slot_rects.iter().enumerate() {
+                let is_hovered = hovered == Some(idx);
+                let bg = if is_hovered {
+                    [0.34, 0.34, 0.40, 0.95]
+                } else {
+                    [0.22, 0.22, 0.26, 0.90]
+                };
+                push_quad(&mut verts, sx, sy, sw, sh, [0.0; 4], bg, 0.0);
+
+                if let Some(stack) = inventory.slots[idx] {
+                    draw_stack_in_slot(&mut verts, sx, sy, sw, stack);
+                }
+            }
+
+            // Tooltip com nome do item sob o cursor
+            if inventory.cursor_stack.is_none() {
+                if let Some(h_idx) = hovered {
+                    if let Some(stack) = inventory.slots[h_idx] {
+                        let name = stack.item.name();
+                        draw_text(
+                            &mut verts,
+                            name,
+                            cursor_pos.0 + 14.0,
+                            cursor_pos.1 - 14.0,
+                            1.8,
+                            [1.0, 0.95, 0.6, 1.0],
+                        );
+                    }
+                }
+            }
+
+            // Item preso ao ponteiro do mouse
+            if let Some(cur_stack) = inventory.cursor_stack {
+                let half = layout.slot_size * 0.5;
+                draw_stack_in_slot(
+                    &mut verts,
+                    cursor_pos.0 - half,
+                    cursor_pos.1 - half,
+                    layout.slot_size,
+                    cur_stack,
                 );
             }
         }
@@ -659,5 +853,82 @@ impl GlRenderer {
         gl.disable(glow::BLEND);
         gl.enable(glow::CULL_FACE);
         gl.enable(glow::DEPTH_TEST);
+    }
+
+    unsafe fn render_drops(&self, gl: &glow::Context, mvp: Mat4, drops: &[DroppedItem]) {
+        if drops.is_empty() {
+            return;
+        }
+        gl.use_program(Some(self.program));
+        gl.bind_vertex_array(Some(self.drop_vao));
+
+        #[rustfmt::skip]
+        const UNIT_CUBE: [([f32; 3], f32, [f32; 2], usize); 36] = [
+            // Top (+Y)
+            ([-0.5, 0.5, 0.5], 1.0, [0.0, 1.0], 0), ([0.5, 0.5, 0.5], 1.0, [1.0, 1.0], 0), ([0.5, 0.5, -0.5], 1.0, [1.0, 0.0], 0),
+            ([0.5, 0.5, -0.5], 1.0, [1.0, 0.0], 0), ([-0.5, 0.5, -0.5], 1.0, [0.0, 0.0], 0), ([-0.5, 0.5, 0.5], 1.0, [0.0, 1.0], 0),
+            // Bottom (-Y)
+            ([-0.5, -0.5, -0.5], 0.5, [0.0, 1.0], 1), ([0.5, -0.5, -0.5], 0.5, [1.0, 1.0], 1), ([0.5, -0.5, 0.5], 0.5, [1.0, 0.0], 1),
+            ([0.5, -0.5, 0.5], 0.5, [1.0, 0.0], 1), ([-0.5, -0.5, 0.5], 0.5, [0.0, 0.0], 1), ([-0.5, -0.5, -0.5], 0.5, [0.0, 1.0], 1),
+            // North (-Z)
+            ([0.5, -0.5, -0.5], 0.8, [0.0, 1.0], 2), ([-0.5, -0.5, -0.5], 0.8, [1.0, 1.0], 2), ([-0.5, 0.5, -0.5], 0.8, [1.0, 0.0], 2),
+            ([-0.5, 0.5, -0.5], 0.8, [1.0, 0.0], 2), ([0.5, 0.5, -0.5], 0.8, [0.0, 0.0], 2), ([0.5, -0.5, -0.5], 0.8, [0.0, 1.0], 2),
+            // South (+Z)
+            ([-0.5, -0.5, 0.5], 0.8, [0.0, 1.0], 2), ([0.5, -0.5, 0.5], 0.8, [1.0, 1.0], 2), ([0.5, 0.5, 0.5], 0.8, [1.0, 0.0], 2),
+            ([0.5, 0.5, 0.5], 0.8, [1.0, 0.0], 2), ([-0.5, 0.5, 0.5], 0.8, [0.0, 0.0], 2), ([-0.5, -0.5, 0.5], 0.8, [0.0, 1.0], 2),
+            // West (-X)
+            ([-0.5, -0.5, -0.5], 0.65, [0.0, 1.0], 2), ([-0.5, -0.5, 0.5], 0.65, [1.0, 1.0], 2), ([-0.5, 0.5, 0.5], 0.65, [1.0, 0.0], 2),
+            ([-0.5, 0.5, 0.5], 0.65, [1.0, 0.0], 2), ([-0.5, 0.5, -0.5], 0.65, [0.0, 0.0], 2), ([-0.5, -0.5, -0.5], 0.65, [0.0, 1.0], 2),
+            // East (+X)
+            ([0.5, -0.5, 0.5], 0.65, [0.0, 1.0], 2), ([0.5, -0.5, -0.5], 0.65, [1.0, 1.0], 2), ([0.5, 0.5, -0.5], 0.65, [1.0, 0.0], 2),
+            ([0.5, 0.5, -0.5], 0.65, [1.0, 0.0], 2), ([0.5, 0.5, 0.5], 0.65, [0.0, 0.0], 2), ([0.5, -0.5, 0.5], 0.65, [0.0, 1.0], 2),
+        ];
+
+        let mut verts = Vec::with_capacity(drops.len() * 36);
+        for drop in drops {
+            let block = drop.item.as_block().unwrap_or(BlockId::Stone);
+            let uv_top = self.atlas.get_uv(block, BlockFace::Top);
+            let uv_bot = self.atlas.get_uv(block, BlockFace::Bottom);
+            let uv_side = self.atlas.get_uv(block, BlockFace::South);
+
+            let bob = (drop.age * 3.5).sin() * 0.06 + 0.06;
+            let rot = Quat::from_rotation_y(drop.spin_angle);
+            let center = drop.position + Vec3::new(0.0, bob, 0.0);
+
+            for &(corner, shade, corner_uv, face_kind) in &UNIT_CUBE {
+                let rect = match face_kind {
+                    0 => uv_top,
+                    1 => uv_bot,
+                    _ => uv_side,
+                };
+                let p = center + (rot * (Vec3::from(corner) * 0.28));
+                verts.push(Vertex {
+                    position: p.to_array(),
+                    shade,
+                    atlas_uv: [
+                        if corner_uv[0] < 0.5 {
+                            rect.u_min
+                        } else {
+                            rect.u_max
+                        },
+                        if corner_uv[1] < 0.5 {
+                            rect.v_min
+                        } else {
+                            rect.v_max
+                        },
+                    ],
+                    local_uv: [0.5, 0.5],
+                });
+            }
+        }
+
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.drop_vbo));
+        let bytes = std::slice::from_raw_parts(
+            verts.as_ptr() as *const u8,
+            verts.len() * std::mem::size_of::<Vertex>(),
+        );
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+        gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
+        gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
     }
 }
