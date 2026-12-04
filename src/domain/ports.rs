@@ -1,0 +1,27 @@
+use super::block::BlockId;
+use super::chunk::{Chunk, ChunkCoord};
+
+pub trait WorldAccess {
+    fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockId;
+}
+
+pub trait TerrainGenerator {
+    fn generate(&self, chunk: &mut Chunk);
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct InputState {
+    pub forward: f32,
+    pub right: f32,
+    pub jump: bool,
+    pub sneak: bool,
+    pub sprint: bool,
+    pub mouse_delta_x: f32,
+    pub mouse_delta_y: f32,
+}
+
+pub trait ChunkStorage {
+    fn get_chunk(&self, coord: ChunkCoord) -> Option<&Chunk>;
+    fn insert_chunk(&mut self, chunk: Chunk);
+    fn contains_chunk(&self, coord: ChunkCoord) -> bool;
+}

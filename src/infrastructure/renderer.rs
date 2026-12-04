@@ -1,0 +1,166 @@
+use crate::application::mesher::{ChunkMesh, Vertex};
+use crate::domain::chunk::ChunkCoord;
+use glam::Mat4;
+use glow::HasContext;
+use std::collections::HashMap;
+
+struct GpuMesh {
+    vao: glow::VertexArray,
+    vbo: glow::Buffer,
+    ebo: glow::Buffer,
+    index_count: i32,
+}
+
+pub struct GlRenderer {
+    program: glow::Program,
+    u_mvp_loc: Option<glow::UniformLocation>,
+    meshes: HashMap<ChunkCoord, GpuMesh>,
+}
+
+const VERTEX_SHADER: &str = r#"#version 330 core
+layout (location = 0) in vec3 a_pos;
+layout (location = 1) in vec3 a_color;
+
+uniform mat4 u_mvp;
+out vec3 v_color;
+out float v_dist;
+
+void main() {
+    vec4 world_pos = vec4(a_pos, 1.0);
+    gl_Position = u_mvp * world_pos;
+    v_color = a_color;
+    v_dist = gl_Position.w;
+}
+"#;
+
+const FRAGMENT_SHADER: &str = r#"#version 330 core
+in vec3 v_color;
+in float v_dist;
+out vec4 frag_color;
+
+void main() {
+    vec3 sky_color = vec3(0.53, 0.81, 0.92);
+    float fog_factor = clamp((v_dist - 64.0) / 48.0, 0.0, 1.0);
+    vec3 final_color = mix(v_color, sky_color, fog_factor);
+    frag_color = vec4(final_color, 1.0);
+}
+"#;
+
+impl GlRenderer {
+    pub unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
+        let program = gl.create_program()?;
+
+        let vs = Self::compile_shader(gl, glow::VERTEX_SHADER, VERTEX_SHADER)?;
+        let fs = Self::compile_shader(gl, glow::FRAGMENT_SHADER, FRAGMENT_SHADER)?;
+
+        gl.attach_shader(program, vs);
+        gl.attach_shader(program, fs);
+        gl.link_program(program);
+
+        if !gl.get_program_link_status(program) {
+            return Err(gl.get_program_info_log(program));
+        }
+
+        gl.delete_shader(vs);
+        gl.delete_shader(fs);
+
+        gl.enable(glow::DEPTH_TEST);
+        gl.enable(glow::CULL_FACE);
+        gl.cull_face(glow::BACK);
+        gl.front_face(glow::CCW);
+        gl.clear_color(0.53, 0.81, 0.92, 1.0);
+
+        let u_mvp_loc = gl.get_uniform_location(program, "u_mvp");
+
+        Ok(Self {
+            program,
+            u_mvp_loc,
+            meshes: HashMap::new(),
+        })
+    }
+
+    unsafe fn compile_shader(
+        gl: &glow::Context,
+        kind: u32,
+        src: &str,
+    ) -> Result<glow::Shader, String> {
+        let shader = gl.create_shader(kind)?;
+        gl.shader_source(shader, src);
+        gl.compile_shader(shader);
+        if !gl.get_shader_compile_status(shader) {
+            return Err(gl.get_shader_info_log(shader));
+        }
+        Ok(shader)
+    }
+
+    pub unsafe fn upload_chunk_mesh(
+        &mut self,
+        gl: &glow::Context,
+        coord: ChunkCoord,
+        mesh: &ChunkMesh,
+    ) {
+        self.remove_chunk_mesh(gl, coord);
+        if mesh.indices.is_empty() {
+            return;
+        }
+
+        let vao = gl.create_vertex_array().unwrap();
+        let vbo = gl.create_buffer().unwrap();
+        let ebo = gl.create_buffer().unwrap();
+
+        gl.bind_vertex_array(Some(vao));
+
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+        let vertex_bytes = std::slice::from_raw_parts(
+            mesh.vertices.as_ptr() as *const u8,
+            mesh.vertices.len() * std::mem::size_of::<Vertex>(),
+        );
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, vertex_bytes, glow::STATIC_DRAW);
+
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+        let index_bytes = std::slice::from_raw_parts(
+            mesh.indices.as_ptr() as *const u8,
+            mesh.indices.len() * std::mem::size_of::<u32>(),
+        );
+        gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, index_bytes, glow::STATIC_DRAW);
+
+        let stride = std::mem::size_of::<Vertex>() as i32;
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+
+        gl.bind_vertex_array(None);
+
+        self.meshes.insert(
+            coord,
+            GpuMesh {
+                vao,
+                vbo,
+                ebo,
+                index_count: mesh.indices.len() as i32,
+            },
+        );
+    }
+
+    pub unsafe fn remove_chunk_mesh(&mut self, gl: &glow::Context, coord: ChunkCoord) {
+        if let Some(gpu) = self.meshes.remove(&coord) {
+            gl.delete_vertex_array(gpu.vao);
+            gl.delete_buffer(gpu.vbo);
+            gl.delete_buffer(gpu.ebo);
+        }
+    }
+
+    pub unsafe fn render(&self, gl: &glow::Context, mvp: Mat4) {
+        gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+        gl.use_program(Some(self.program));
+        gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
+
+        for gpu in self.meshes.values() {
+            gl.bind_vertex_array(Some(gpu.vao));
+            gl.draw_elements(glow::TRIANGLES, gpu.index_count, glow::UNSIGNED_INT, 0);
+        }
+        gl.bind_vertex_array(None);
+    }
+}
