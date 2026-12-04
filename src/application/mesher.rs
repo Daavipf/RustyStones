@@ -1,12 +1,14 @@
 use crate::domain::chunk::{Chunk, CHUNK_DEPTH, CHUNK_HEIGHT, CHUNK_WIDTH};
 use crate::domain::ports::WorldAccess;
+use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct Vertex {
     pub position: [f32; 3],
-    pub color: [f32; 3],
-    pub uv: [f32; 2],
+    pub shade: f32,
+    pub atlas_uv: [f32; 2],
+    pub local_uv: [f32; 2],
 }
 
 pub struct ChunkMesh {
@@ -15,14 +17,15 @@ pub struct ChunkMesh {
 }
 
 struct FaceDef {
+    face: BlockFace,
     normal: [i32; 3],
     corners: [[f32; 3]; 4],
     shade: f32,
 }
 
 const FACES: [FaceDef; 6] = [
-    // Topo (+Y)
     FaceDef {
+        face: BlockFace::Top,
         normal: [0, 1, 0],
         corners: [
             [0.0, 1.0, 1.0],
@@ -32,8 +35,8 @@ const FACES: [FaceDef; 6] = [
         ],
         shade: 1.0,
     },
-    // Base (-Y)
     FaceDef {
+        face: BlockFace::Bottom,
         normal: [0, -1, 0],
         corners: [
             [0.0, 0.0, 0.0],
@@ -43,8 +46,8 @@ const FACES: [FaceDef; 6] = [
         ],
         shade: 0.5,
     },
-    // Norte (-Z)
     FaceDef {
+        face: BlockFace::North,
         normal: [0, 0, -1],
         corners: [
             [1.0, 0.0, 0.0],
@@ -54,8 +57,8 @@ const FACES: [FaceDef; 6] = [
         ],
         shade: 0.8,
     },
-    // Sul (+Z)
     FaceDef {
+        face: BlockFace::South,
         normal: [0, 0, 1],
         corners: [
             [0.0, 0.0, 1.0],
@@ -65,8 +68,8 @@ const FACES: [FaceDef; 6] = [
         ],
         shade: 0.8,
     },
-    // Oeste (-X)
     FaceDef {
+        face: BlockFace::West,
         normal: [-1, 0, 0],
         corners: [
             [0.0, 0.0, 0.0],
@@ -76,8 +79,8 @@ const FACES: [FaceDef; 6] = [
         ],
         shade: 0.65,
     },
-    // Leste (+X)
     FaceDef {
+        face: BlockFace::East,
         normal: [1, 0, 0],
         corners: [
             [1.0, 0.0, 1.0],
@@ -89,12 +92,18 @@ const FACES: [FaceDef; 6] = [
     },
 ];
 
-pub fn build_chunk_mesh(chunk: &Chunk, world: &impl WorldAccess) -> ChunkMesh {
+pub fn build_chunk_mesh(
+    chunk: &Chunk,
+    world: &impl WorldAccess,
+    uv_provider: &impl TextureUvProvider,
+) -> ChunkMesh {
     let mut vertices = Vec::with_capacity(2048);
     let mut indices = Vec::with_capacity(3072);
 
     let base_wx = chunk.coord.x * CHUNK_WIDTH as i32;
     let base_wz = chunk.coord.z * CHUNK_DEPTH as i32;
+
+    const LOCAL_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_DEPTH {
@@ -107,33 +116,34 @@ pub fn build_chunk_mesh(chunk: &Chunk, world: &impl WorldAccess) -> ChunkMesh {
                 let wx = base_wx + x as i32;
                 let wy = y as i32;
                 let wz = base_wz + z as i32;
-                let base_color = block.color();
 
-                for face in &FACES {
-                    let nx = wx + face.normal[0];
-                    let ny = wy + face.normal[1];
-                    let nz = wz + face.normal[2];
+                for face_def in &FACES {
+                    let nx = wx + face_def.normal[0];
+                    let ny = wy + face_def.normal[1];
+                    let nz = wz + face_def.normal[2];
 
                     if !world.get_block(nx, ny, nz).is_solid() {
                         let start_idx = vertices.len() as u32;
-                        let shaded = [
-                            base_color[0] * face.shade,
-                            base_color[1] * face.shade,
-                            base_color[2] * face.shade,
+                        let uv_rect = uv_provider.get_uv(block, face_def.face);
+
+                        // Atenção: em OpenGL o topo da imagem .png (v_min) corresponde ao topo do bloco (Y=1.0)
+                        let face_atlas_uvs = [
+                            [uv_rect.u_min, uv_rect.v_max],
+                            [uv_rect.u_max, uv_rect.v_max],
+                            [uv_rect.u_max, uv_rect.v_min],
+                            [uv_rect.u_min, uv_rect.v_min],
                         ];
 
-                        const FACE_UVS: [[f32; 2]; 4] =
-                            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-
-                        for (corner, uv) in face.corners.iter().zip(FACE_UVS.iter()) {
+                        for i in 0..4 {
                             vertices.push(Vertex {
                                 position: [
-                                    wx as f32 + corner[0],
-                                    wy as f32 + corner[1],
-                                    wz as f32 + corner[2],
+                                    wx as f32 + face_def.corners[i][0],
+                                    wy as f32 + face_def.corners[i][1],
+                                    wz as f32 + face_def.corners[i][2],
                                 ],
-                                color: shaded,
-                                uv: *uv,
+                                shade: face_def.shade,
+                                atlas_uv: face_atlas_uvs[i],
+                                local_uv: LOCAL_UVS[i],
                             });
                         }
 

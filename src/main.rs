@@ -55,12 +55,14 @@ fn main() {
     world.preload_around(player.position, 4);
     for coord in world.take_dirty_chunks() {
         if let Some(chunk) = world.get_chunk(coord) {
-            let mesh = build_chunk_mesh(chunk, &world);
+            let mesh = build_chunk_mesh(chunk, &world, &renderer.atlas);
             unsafe {
                 renderer.upload_chunk_mesh(&gl, coord, &mesh);
             }
         }
     }
+
+    let mut hud_text = String::from("FPS: 60 | XYZ: 0.5, 5.1, 0.5");
 
     window.set_mouse_button_polling(true);
     if glfw.supports_raw_motion() {
@@ -92,10 +94,10 @@ fn main() {
 
         if now.duration_since(fps_timer).as_secs_f32() >= 0.5 {
             let fps = frame_count as f32 / now.duration_since(fps_timer).as_secs_f32();
-            window.set_title(&format!(
-                "Voxel Craft | FPS: {:.0} | XYZ: {:.1}, {:.1}, {:.1}",
+            hud_text = format!(
+                "FPS: {:.0} | XYZ: {:.1}, {:.1}, {:.1}",
                 fps, player.position.x, player.position.y, player.position.z
-            ));
+            );
             frame_count = 0;
             fps_timer = now;
         }
@@ -196,7 +198,7 @@ fn main() {
 
         for coord in world.take_dirty_chunks() {
             if let Some(chunk) = world.get_chunk(coord) {
-                let mesh = build_chunk_mesh(chunk, &world);
+                let mesh = build_chunk_mesh(chunk, &world, &renderer.atlas);
                 unsafe {
                     renderer.upload_chunk_mesh(&gl, coord, &mesh);
                 }
@@ -254,6 +256,7 @@ fn main() {
                 viewport_size,
                 &hotbar,
                 selected_slot,
+                &hud_text,
             );
         }
         window.swap_buffers();

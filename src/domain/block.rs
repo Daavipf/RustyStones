@@ -1,5 +1,5 @@
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BlockId {
     Air = 0,
     Grass = 1,
@@ -20,6 +20,16 @@ impl BlockId {
             BlockId::Grass => [0.24, 0.65, 0.22],
             BlockId::Dirt => [0.48, 0.32, 0.19],
             BlockId::Stone => [0.45, 0.45, 0.48],
+        }
+    }
+
+    #[inline]
+    pub fn name(self) -> &'static str {
+        match self {
+            BlockId::Air => "Ar",
+            BlockId::Grass => "Grama",
+            BlockId::Dirt => "Terra",
+            BlockId::Stone => "Pedra",
         }
     }
 }

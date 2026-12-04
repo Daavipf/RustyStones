@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 glam = "0.29.0"
 glow = "0.14.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # No Linux, usa a biblioteca do sistema (compilação rápida)
 [target.'cfg(target_os = "linux")'.dependencies]
