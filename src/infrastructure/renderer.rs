@@ -1,4 +1,5 @@
 use crate::application::mesher::{ChunkMesh, Vertex};
+use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
 use glam::{IVec3, Mat4};
 use glow::HasContext;
@@ -11,6 +12,13 @@ struct GpuMesh {
     index_count: i32,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+struct HudVertex {
+    pos: [f32; 2],
+    color: [f32; 4],
+}
+
 pub struct GlRenderer {
     program: glow::Program,
     u_mvp_loc: Option<glow::UniformLocation>,
@@ -19,6 +27,10 @@ pub struct GlRenderer {
     line_u_mvp_loc: Option<glow::UniformLocation>,
     box_vao: glow::VertexArray,
     box_vbo: glow::Buffer,
+    hud_program: glow::Program,
+    hud_u_ortho_loc: Option<glow::UniformLocation>,
+    hud_vao: glow::VertexArray,
+    hud_vbo: glow::Buffer,
 }
 
 const VERTEX_SHADER: &str = r#"#version 330 core
@@ -83,6 +95,28 @@ const LINE_FRAGMENT_SHADER: &str = r#"#version 330 core
 out vec4 frag_color;
 void main() {
     frag_color = vec4(0.1, 0.1, 0.1, 1.0);
+}
+"#;
+
+const HUD_VERTEX_SHADER: &str = r#"#version 330 core
+layout (location = 0) in vec2 a_pos;
+layout (location = 1) in vec4 a_color;
+
+uniform mat4 u_ortho;
+out vec4 v_color;
+
+void main() {
+    gl_Position = u_ortho * vec4(a_pos, 0.0, 1.0);
+    v_color = a_color;
+}
+"#;
+
+const HUD_FRAGMENT_SHADER: &str = r#"#version 330 core
+in vec4 v_color;
+out vec4 frag_color;
+
+void main() {
+    frag_color = v_color;
 }
 "#;
 
@@ -158,6 +192,29 @@ impl GlRenderer {
 
         gl.line_width(2.0);
 
+        let hud_program = gl.create_program()?;
+        let hvs = Self::compile_shader(gl, glow::VERTEX_SHADER, HUD_VERTEX_SHADER)?;
+        let hfs = Self::compile_shader(gl, glow::FRAGMENT_SHADER, HUD_FRAGMENT_SHADER)?;
+        gl.attach_shader(hud_program, hvs);
+        gl.attach_shader(hud_program, hfs);
+        gl.link_program(hud_program);
+        gl.delete_shader(hvs);
+        gl.delete_shader(hfs);
+        let hud_u_ortho_loc = gl.get_uniform_location(hud_program, "u_ortho");
+
+        let hud_vao = gl.create_vertex_array()?;
+        let hud_vbo = gl.create_buffer()?;
+        gl.bind_vertex_array(Some(hud_vao));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(hud_vbo));
+
+        let hud_stride = std::mem::size_of::<HudVertex>() as i32;
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, hud_stride, 0);
+
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 4, glow::FLOAT, false, hud_stride, 8);
+        gl.bind_vertex_array(None);
+
         Ok(Self {
             program,
             u_mvp_loc,
@@ -166,6 +223,10 @@ impl GlRenderer {
             line_u_mvp_loc,
             box_vao,
             box_vbo,
+            hud_program,
+            hud_u_ortho_loc,
+            hud_vao,
+            hud_vbo,
         })
     }
 
@@ -245,7 +306,15 @@ impl GlRenderer {
         }
     }
 
-    pub unsafe fn render(&self, gl: &glow::Context, mvp: Mat4, selected_block: Option<IVec3>) {
+    pub unsafe fn render(
+        &self,
+        gl: &glow::Context,
+        mvp: Mat4,
+        selected_block: Option<IVec3>,
+        viewport_size: (f32, f32),
+        hotbar: &[BlockId],
+        selected_slot: usize,
+    ) {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         gl.use_program(Some(self.program));
         gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
@@ -268,6 +337,153 @@ impl GlRenderer {
             gl.draw_arrays(glow::LINES, 0, 24);
         }
 
+        self.render_hud(gl, viewport_size.0, viewport_size.1, hotbar, selected_slot);
         gl.bind_vertex_array(None);
+    }
+
+    unsafe fn render_hud(
+        &self,
+        gl: &glow::Context,
+        width: f32,
+        height: f32,
+        hotbar: &[BlockId],
+        selected_slot: usize,
+    ) {
+        let mut verts: Vec<HudVertex> = Vec::with_capacity(256);
+
+        let push_rect =
+            |verts: &mut Vec<HudVertex>, x: f32, y: f32, w: f32, h: f32, color: [f32; 4]| {
+                let tl = HudVertex { pos: [x, y], color };
+                let tr = HudVertex {
+                    pos: [x + w, y],
+                    color,
+                };
+                let br = HudVertex {
+                    pos: [x + w, y + h],
+                    color,
+                };
+                let bl = HudVertex {
+                    pos: [x, y + h],
+                    color,
+                };
+                verts.extend_from_slice(&[tl, bl, br, br, tr, tl]);
+            };
+
+        // 1. Mira (Crosshair) centralizada em coordenadas de pixel
+        let cx = (width * 0.5).floor();
+        let cy = (height * 0.5).floor();
+        let cross_len = 9.0;
+        let cross_thick = 2.0;
+        let cross_color = [0.95, 0.95, 0.95, 0.85];
+
+        push_rect(
+            &mut verts,
+            cx - cross_len,
+            cy - cross_thick * 0.5,
+            cross_len * 2.0,
+            cross_thick,
+            cross_color,
+        );
+        push_rect(
+            &mut verts,
+            cx - cross_thick * 0.5,
+            cy - cross_len,
+            cross_thick,
+            cross_len * 2.0,
+            cross_color,
+        );
+
+        // 2. Hotbar na parte inferior da tela
+        let slot_size = 48.0;
+        let slot_gap = 6.0;
+        let padding = 6.0;
+        let num_slots = hotbar.len() as f32;
+        let bar_w = num_slots * slot_size + (num_slots - 1.0).max(0.0) * slot_gap + padding * 2.0;
+        let bar_h = slot_size + padding * 2.0;
+        let bar_x = ((width - bar_w) * 0.5).floor();
+        let bar_y = (height - bar_h - 18.0).floor();
+
+        // Fundo da hotbar
+        push_rect(
+            &mut verts,
+            bar_x,
+            bar_y,
+            bar_w,
+            bar_h,
+            [0.08, 0.08, 0.1, 0.72],
+        );
+
+        for (i, &block) in hotbar.iter().enumerate() {
+            let sx = bar_x + padding + i as f32 * (slot_size + slot_gap);
+            let sy = bar_y + padding;
+
+            // Destaque branco ao redor do slot ativo
+            if i == selected_slot {
+                push_rect(
+                    &mut verts,
+                    sx - 3.0,
+                    sy - 3.0,
+                    slot_size + 6.0,
+                    slot_size + 6.0,
+                    [1.0, 1.0, 1.0, 0.95],
+                );
+            }
+
+            // Fundo interno do slot
+            push_rect(
+                &mut verts,
+                sx,
+                sy,
+                slot_size,
+                slot_size,
+                [0.18, 0.18, 0.22, 0.85],
+            );
+
+            // Ícone do bloco (com topo iluminado estilo voxel)
+            if block != BlockId::Air {
+                let c = block.color();
+                let icon_pad = 10.0;
+                let ix = sx + icon_pad;
+                let iy = sy + icon_pad;
+                let iw = slot_size - icon_pad * 2.0;
+                let ih = slot_size - icon_pad * 2.0;
+
+                // Corpo frontal do bloco
+                push_rect(
+                    &mut verts,
+                    ix,
+                    iy,
+                    iw,
+                    ih,
+                    [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85, 1.0],
+                );
+                // Faixa superior mais clara para dar volume 2.5D
+                push_rect(&mut verts, ix, iy, iw, ih * 0.28, [c[0], c[1], c[2], 1.0]);
+            }
+        }
+
+        // Configura estado OpenGL 2D (desativa Depth Test e Backface Culling temporariamente)
+        gl.disable(glow::DEPTH_TEST);
+        gl.disable(glow::CULL_FACE);
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+
+        let ortho = Mat4::orthographic_rh_gl(0.0, width, height, 0.0, -1.0, 1.0);
+        gl.use_program(Some(self.hud_program));
+        gl.uniform_matrix_4_f32_slice(self.hud_u_ortho_loc.as_ref(), false, &ortho.to_cols_array());
+
+        gl.bind_vertex_array(Some(self.hud_vao));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.hud_vbo));
+        let bytes = std::slice::from_raw_parts(
+            verts.as_ptr() as *const u8,
+            verts.len() * std::mem::size_of::<HudVertex>(),
+        );
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+        gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
+
+        // Restaura estado 3D
+        gl.disable(glow::BLEND);
+        gl.enable(glow::CULL_FACE);
+        gl.enable(glow::DEPTH_TEST);
     }
 }

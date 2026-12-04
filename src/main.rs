@@ -66,12 +66,15 @@ fn main() {
         window.set_raw_mouse_motion(true);
     }
 
+    window.set_scroll_polling(true);
+
     let mut last_frame = Instant::now();
     let mut fps_timer = Instant::now();
     let mut frame_count = 0u32;
     let mut last_cursor: Option<(f64, f64)> = None;
-    let mut aspect_ratio = 1280.0 / 720.0;
-    let mut selected_block_type = BlockId::Stone;
+    let mut viewport_size = (1280.0_f32, 720.0_f32);
+    let hotbar = [BlockId::Grass, BlockId::Dirt, BlockId::Stone];
+    let mut selected_slot: usize = 2; // Começa com Pedra selecionada
 
     while !window.should_close() {
         let now = Instant::now();
@@ -119,8 +122,16 @@ fn main() {
                         }
                     }
                 }
+                WindowEvent::Key(Key::Num1, _, Action::Press, _) => selected_slot = 0,
+                WindowEvent::Key(Key::Num2, _, Action::Press, _) => selected_slot = 1,
+                WindowEvent::Key(Key::Num3, _, Action::Press, _) => selected_slot = 2,
+                WindowEvent::Scroll(_, yoffset) => {
+                    let len = hotbar.len() as isize;
+                    let delta = if yoffset > 0.0 { -1 } else { 1 };
+                    selected_slot = (selected_slot as isize + delta).rem_euclid(len) as usize;
+                }
                 WindowEvent::FramebufferSize(w, h) if h > 0 => {
-                    aspect_ratio = w as f32 / h as f32;
+                    viewport_size = (w as f32, h as f32);
                     unsafe {
                         gl.viewport(0, 0, w, h);
                     }
@@ -133,15 +144,6 @@ fn main() {
                         }
                         last_cursor = Some((xpos, ypos));
                     }
-                }
-                WindowEvent::Key(Key::Num1, _, Action::Press, _) => {
-                    selected_block_type = BlockId::Grass
-                }
-                WindowEvent::Key(Key::Num2, _, Action::Press, _) => {
-                    selected_block_type = BlockId::Dirt
-                }
-                WindowEvent::Key(Key::Num3, _, Action::Press, _) => {
-                    selected_block_type = BlockId::Stone
                 }
                 _ => {}
             }
@@ -209,7 +211,7 @@ fn main() {
                     && player_aabb.max.z > block_aabb.min.z;
 
                 if !overlaps_player {
-                    world.set_block(target.x, target.y, target.z, selected_block_type);
+                    world.set_block(target.x, target.y, target.z, hotbar[selected_slot]);
                 }
             }
         }
@@ -220,11 +222,19 @@ fn main() {
         } else {
             70.0_f32
         };
+        let aspect_ratio = viewport_size.0 / viewport_size.1;
         let proj = Mat4::perspective_rh_gl(target_fov.to_radians(), aspect_ratio, 0.1, 250.0);
         let mvp = proj * player.view_matrix();
 
         unsafe {
-            renderer.render(&gl, mvp, hit.map(|h| h.block_pos));
+            renderer.render(
+                &gl,
+                mvp,
+                hit.map(|h| h.block_pos),
+                viewport_size,
+                &hotbar,
+                selected_slot,
+            );
         }
         window.swap_buffers();
     }
