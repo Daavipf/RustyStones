@@ -20,28 +20,49 @@ pub struct GlRenderer {
 const VERTEX_SHADER: &str = r#"#version 330 core
 layout (location = 0) in vec3 a_pos;
 layout (location = 1) in vec3 a_color;
+layout (location = 2) in vec2 a_uv;
 
 uniform mat4 u_mvp;
 out vec3 v_color;
+out vec2 v_uv;
 out float v_dist;
 
 void main() {
     vec4 world_pos = vec4(a_pos, 1.0);
     gl_Position = u_mvp * world_pos;
     v_color = a_color;
+    v_uv = a_uv;
     v_dist = gl_Position.w;
 }
 "#;
 
 const FRAGMENT_SHADER: &str = r#"#version 330 core
 in vec3 v_color;
+in vec2 v_uv;
 in float v_dist;
 out vec4 frag_color;
 
 void main() {
+    // Distância até a borda mais próxima da face (0.0 na borda, 0.5 no centro)
+    vec2 edge_dist = min(v_uv, 1.0 - v_uv);
+    float d = min(edge_dist.x, edge_dist.y);
+
+    // Espessura adaptativa ao tamanho do pixel na tela (anti-aliasing sem shimmer)
+    vec2 fw = fwidth(v_uv);
+    float pixel_size = max(fw.x, fw.y);
+    float border_width = max(0.02, pixel_size * 1.1);
+
+    // Atenua a borda conforme a distância para manter o horizonte limpo
+    float dist_fade = 1.0 - clamp((v_dist - 16.0) / 40.0, 0.0, 1.0);
+    float border_mask = (1.0 - smoothstep(border_width * 0.5, border_width * 1.5, d)) * dist_fade;
+
+    // Escurece sutilmente a borda em 18%
+    vec3 block_color = mix(v_color, v_color * 0.82, border_mask);
+
     vec3 sky_color = vec3(0.53, 0.81, 0.92);
     float fog_factor = clamp((v_dist - 64.0) / 48.0, 0.0, 1.0);
-    vec3 final_color = mix(v_color, sky_color, fog_factor);
+    vec3 final_color = mix(block_color, sky_color, fog_factor);
+
     frag_color = vec4(final_color, 1.0);
 }
 "#;
@@ -130,6 +151,9 @@ impl GlRenderer {
 
         gl.enable_vertex_attrib_array(1);
         gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
 
         gl.bind_vertex_array(None);
 

@@ -6,6 +6,7 @@ use crate::domain::ports::WorldAccess;
 pub struct Vertex {
     pub position: [f32; 3],
     pub color: [f32; 3],
+    pub uv: [f32; 2],
 }
 
 pub struct ChunkMesh {
@@ -121,7 +122,10 @@ pub fn build_chunk_mesh(chunk: &Chunk, world: &impl WorldAccess) -> ChunkMesh {
                             base_color[2] * face.shade,
                         ];
 
-                        for corner in &face.corners {
+                        const FACE_UVS: [[f32; 2]; 4] =
+                            [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
+                        for (corner, uv) in face.corners.iter().zip(FACE_UVS.iter()) {
                             vertices.push(Vertex {
                                 position: [
                                     wx as f32 + corner[0],
@@ -129,6 +133,7 @@ pub fn build_chunk_mesh(chunk: &Chunk, world: &impl WorldAccess) -> ChunkMesh {
                                     wz as f32 + corner[2],
                                 ],
                                 color: shaded,
+                                uv: *uv,
                             });
                         }
 
