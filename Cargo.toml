@@ -1,15 +1,22 @@
 [package]
-name = "rusty_stones"
+name = "voxel_craft"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-glfw = "0.58.0"
-glow = "0.14.0"
 glam = "0.29.0"
+glow = "0.14.0"
+
+# No Linux, usa a biblioteca do sistema (compilação rápida)
+[target.'cfg(target_os = "linux")'.dependencies]
+glfw = "0.58.0"
+
+# No Windows, compila o C do GLFW estaticamente (zero dependência de glfw3.dll)
+[target.'cfg(target_os = "windows")'.dependencies]
+glfw = { version = "0.58.0", features = ["glfw-sys"] }
 
 [profile.dev]
-opt-level = 1 # Otimização leve em debug para garantir 60 FPS na HD 520
+opt-level = 1
 
 [profile.release]
 opt-level = 3

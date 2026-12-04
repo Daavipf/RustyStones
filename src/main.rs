@@ -23,6 +23,7 @@ fn main() {
 
     glfw.window_hint(WindowHint::ContextVersion(3, 3));
     glfw.window_hint(WindowHint::OpenGlProfile(glfw::OpenGlProfileHint::Core));
+    #[cfg(not(target_os = "windows"))]
     glfw.window_hint(WindowHint::OpenGlForwardCompat(true));
 
     let (mut window, events) = glfw
@@ -65,9 +66,15 @@ fn main() {
     if glfw.supports_raw_motion() {
         window.set_raw_mouse_motion(true);
     }
-
     window.set_scroll_polling(true);
     window.set_focus_polling(true);
+
+    // No Windows, Raw Input (WM_INPUT) melhora a precisão da câmera.
+    // No Linux/X11, permanece desativado para evitar conflito de pointer warping.
+    #[cfg(target_os = "windows")]
+    if glfw.supports_raw_motion() {
+        window.set_raw_mouse_motion(true);
+    }
 
     let mut last_frame = Instant::now();
     let mut fps_timer = Instant::now();

@@ -190,7 +190,8 @@ impl GlRenderer {
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
         gl.bind_vertex_array(None);
 
-        gl.line_width(2.0);
+        gl.bind_vertex_array(None);
+        gl.line_width(1.0); // Compatível com OpenGL 3.3 Core no Windows e Linux
 
         let hud_program = gl.create_program()?;
         let hvs = Self::compile_shader(gl, glow::VERTEX_SHADER, HUD_VERTEX_SHADER)?;
