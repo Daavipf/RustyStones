@@ -129,4 +129,44 @@ impl<G: TerrainGenerator> WorldAccess for WorldService<G> {
             None => BlockId::Air,
         }
     }
+
+    fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) -> bool {
+        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+            return false;
+        }
+
+        let cx = wx.div_euclid(CHUNK_WIDTH as i32);
+        let cz = wz.div_euclid(CHUNK_DEPTH as i32);
+        let lx = wx.rem_euclid(CHUNK_WIDTH as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_DEPTH as i32) as usize;
+
+        if let Some(chunk) = self.chunks.get_mut(&ChunkCoord { x: cx, z: cz }) {
+            chunk.set(lx, wy as usize, lz, block);
+
+            // Se o bloco está na borda do chunk, marca o vizinho correspondente como dirty
+            if lx == 0 {
+                if let Some(n) = self.chunks.get_mut(&ChunkCoord { x: cx - 1, z: cz }) {
+                    n.dirty = true;
+                }
+            } else if lx == CHUNK_WIDTH - 1 {
+                if let Some(n) = self.chunks.get_mut(&ChunkCoord { x: cx + 1, z: cz }) {
+                    n.dirty = true;
+                }
+            }
+
+            if lz == 0 {
+                if let Some(n) = self.chunks.get_mut(&ChunkCoord { x: cx, z: cz - 1 }) {
+                    n.dirty = true;
+                }
+            } else if lz == CHUNK_DEPTH - 1 {
+                if let Some(n) = self.chunks.get_mut(&ChunkCoord { x: cx, z: cz + 1 }) {
+                    n.dirty = true;
+                }
+            }
+
+            true
+        } else {
+            false
+        }
+    }
 }

@@ -3,14 +3,18 @@ mod domain;
 mod infrastructure;
 
 use glam::{Mat4, Vec3};
-use glfw::{Action, Context, CursorMode, Key, WindowEvent, WindowHint};
 use glow::HasContext;
 use std::time::Instant;
+
+use domain::block::BlockId;
+use domain::physics::Aabb;
+use domain::ports::{InputState, WorldAccess};
+use domain::raycast::raycast_voxel;
+use glfw::{Action, Context, CursorMode, Key, MouseButton, WindowEvent, WindowHint};
 
 use application::mesher::build_chunk_mesh;
 use application::world_service::WorldService;
 use domain::player::Player;
-use domain::ports::InputState;
 use infrastructure::flat_generator::FlatWorldGenerator;
 use infrastructure::renderer::GlRenderer;
 
@@ -67,6 +71,7 @@ fn main() {
     let mut frame_count = 0u32;
     let mut last_cursor: Option<(f64, f64)> = None;
     let mut aspect_ratio = 1280.0 / 720.0;
+    let mut selected_block_type = BlockId::Stone;
 
     while !window.should_close() {
         let now = Instant::now();
@@ -102,10 +107,16 @@ fn main() {
                     window.set_cursor_mode(next_mode);
                     last_cursor = None;
                 }
-                WindowEvent::MouseButton(_, Action::Press, _) => {
+                WindowEvent::MouseButton(button, Action::Press, _) => {
                     if window.get_cursor_mode() != CursorMode::Disabled {
                         window.set_cursor_mode(CursorMode::Disabled);
                         last_cursor = None;
+                    } else {
+                        match button {
+                            MouseButton::Button1 => input.primary_action = true,
+                            MouseButton::Button2 => input.secondary_action = true,
+                            _ => {}
+                        }
                     }
                 }
                 WindowEvent::FramebufferSize(w, h) if h > 0 => {
@@ -122,6 +133,15 @@ fn main() {
                         }
                         last_cursor = Some((xpos, ypos));
                     }
+                }
+                WindowEvent::Key(Key::Num1, _, Action::Press, _) => {
+                    selected_block_type = BlockId::Grass
+                }
+                WindowEvent::Key(Key::Num2, _, Action::Press, _) => {
+                    selected_block_type = BlockId::Dirt
+                }
+                WindowEvent::Key(Key::Num3, _, Action::Press, _) => {
+                    selected_block_type = BlockId::Stone
                 }
                 _ => {}
             }
@@ -163,6 +183,37 @@ fn main() {
 
         player.update(dt, &input, &world);
 
+        // Raycasting DDA com alcance de 6.0 blocos (padrão Minecraft)
+        let hit = raycast_voxel(player.eye_position(), player.look_direction(), 6.0, &world);
+
+        if let Some(hit) = hit {
+            if input.primary_action {
+                world.set_block(
+                    hit.block_pos.x,
+                    hit.block_pos.y,
+                    hit.block_pos.z,
+                    BlockId::Air,
+                );
+            } else if input.secondary_action {
+                let target = hit.block_pos + hit.face_normal;
+                let block_aabb = Aabb {
+                    min: target.as_vec3(),
+                    max: target.as_vec3() + Vec3::ONE,
+                };
+                let player_aabb = player.current_aabb();
+                let overlaps_player = player_aabb.min.x < block_aabb.max.x
+                    && player_aabb.max.x > block_aabb.min.x
+                    && player_aabb.min.y < block_aabb.max.y
+                    && player_aabb.max.y > block_aabb.min.y
+                    && player_aabb.min.z < block_aabb.max.z
+                    && player_aabb.max.z > block_aabb.min.z;
+
+                if !overlaps_player {
+                    world.set_block(target.x, target.y, target.z, selected_block_type);
+                }
+            }
+        }
+
         // FOV dinâmico sutil ao correr (como no Minecraft)
         let target_fov = if player.is_sprinting {
             78.0_f32
@@ -173,9 +224,8 @@ fn main() {
         let mvp = proj * player.view_matrix();
 
         unsafe {
-            renderer.render(&gl, mvp);
+            renderer.render(&gl, mvp, hit.map(|h| h.block_pos));
         }
-
         window.swap_buffers();
     }
 }

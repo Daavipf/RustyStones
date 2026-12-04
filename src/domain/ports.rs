@@ -3,6 +3,7 @@ use super::chunk::{Chunk, ChunkCoord};
 
 pub trait WorldAccess {
     fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockId;
+    fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) -> bool;
 }
 
 pub trait TerrainGenerator {
@@ -18,6 +19,8 @@ pub struct InputState {
     pub sprint: bool,
     pub mouse_delta_x: f32,
     pub mouse_delta_y: f32,
+    pub primary_action: bool,   // Botão esquerdo (quebrar)
+    pub secondary_action: bool, // Botão direito (colocar)
 }
 
 pub trait ChunkStorage {

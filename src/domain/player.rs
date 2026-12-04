@@ -154,6 +154,24 @@ impl Player {
         self.position + Vec3::new(0.0, self.current_eye_height, 0.0)
     }
 
+    pub fn look_direction(&self) -> Vec3 {
+        Vec3::new(
+            self.yaw.cos() * self.pitch.cos(),
+            self.pitch.sin(),
+            self.yaw.sin() * self.pitch.cos(),
+        )
+        .normalize()
+    }
+
+    pub fn current_aabb(&self) -> Aabb {
+        let height = if self.is_sneaking {
+            SNEAK_HEIGHT
+        } else {
+            STAND_HEIGHT
+        };
+        Aabb::from_feet(self.position, PLAYER_WIDTH, height)
+    }
+
     pub fn view_matrix(&self) -> Mat4 {
         let eye = self.eye_position();
         let look_dir = Vec3::new(

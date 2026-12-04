@@ -1,6 +1,6 @@
 use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::chunk::ChunkCoord;
-use glam::Mat4;
+use glam::{IVec3, Mat4};
 use glow::HasContext;
 use std::collections::HashMap;
 
@@ -15,6 +15,10 @@ pub struct GlRenderer {
     program: glow::Program,
     u_mvp_loc: Option<glow::UniformLocation>,
     meshes: HashMap<ChunkCoord, GpuMesh>,
+    line_program: glow::Program,
+    line_u_mvp_loc: Option<glow::UniformLocation>,
+    box_vao: glow::VertexArray,
+    box_vbo: glow::Buffer,
 }
 
 const VERTEX_SHADER: &str = r#"#version 330 core
@@ -67,6 +71,21 @@ void main() {
 }
 "#;
 
+const LINE_VERTEX_SHADER: &str = r#"#version 330 core
+layout (location = 0) in vec3 a_pos;
+uniform mat4 u_mvp;
+void main() {
+    gl_Position = u_mvp * vec4(a_pos, 1.0);
+}
+"#;
+
+const LINE_FRAGMENT_SHADER: &str = r#"#version 330 core
+out vec4 frag_color;
+void main() {
+    frag_color = vec4(0.1, 0.1, 0.1, 1.0);
+}
+"#;
+
 impl GlRenderer {
     pub unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
         let program = gl.create_program()?;
@@ -93,10 +112,60 @@ impl GlRenderer {
 
         let u_mvp_loc = gl.get_uniform_location(program, "u_mvp");
 
+        let line_program = gl.create_program()?;
+        let lvs = Self::compile_shader(gl, glow::VERTEX_SHADER, LINE_VERTEX_SHADER)?;
+        let lfs = Self::compile_shader(gl, glow::FRAGMENT_SHADER, LINE_FRAGMENT_SHADER)?;
+        gl.attach_shader(line_program, lvs);
+        gl.attach_shader(line_program, lfs);
+        gl.link_program(line_program);
+        gl.delete_shader(lvs);
+        gl.delete_shader(lfs);
+        let line_u_mvp_loc = gl.get_uniform_location(line_program, "u_mvp");
+
+        let min = -0.002_f32;
+        let max = 1.002_f32;
+        #[rustfmt::skip]
+        let box_vertices: [f32; 72] = [
+            // Base
+            min, min, min,  max, min, min,
+            max, min, min,  max, min, max,
+            max, min, max,  min, min, max,
+            min, min, max,  min, min, min,
+            // Topo
+            min, max, min,  max, max, min,
+            max, max, min,  max, max, max,
+            max, max, max,  min, max, max,
+            min, max, max,  min, max, min,
+            // Pilares verticais
+            min, min, min,  min, max, min,
+            max, min, min,  max, max, min,
+            max, min, max,  max, max, max,
+            min, min, max,  min, max, max,
+        ];
+
+        let box_vao = gl.create_vertex_array()?;
+        let box_vbo = gl.create_buffer()?;
+        gl.bind_vertex_array(Some(box_vao));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(box_vbo));
+        let box_bytes = std::slice::from_raw_parts(
+            box_vertices.as_ptr() as *const u8,
+            std::mem::size_of_val(&box_vertices),
+        );
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, box_bytes, glow::STATIC_DRAW);
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
+        gl.bind_vertex_array(None);
+
+        gl.line_width(2.0);
+
         Ok(Self {
             program,
             u_mvp_loc,
             meshes: HashMap::new(),
+            line_program,
+            line_u_mvp_loc,
+            box_vao,
+            box_vbo,
         })
     }
 
@@ -176,7 +245,7 @@ impl GlRenderer {
         }
     }
 
-    pub unsafe fn render(&self, gl: &glow::Context, mvp: Mat4) {
+    pub unsafe fn render(&self, gl: &glow::Context, mvp: Mat4, selected_block: Option<IVec3>) {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         gl.use_program(Some(self.program));
         gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
@@ -185,6 +254,20 @@ impl GlRenderer {
             gl.bind_vertex_array(Some(gpu.vao));
             gl.draw_elements(glow::TRIANGLES, gpu.index_count, glow::UNSIGNED_INT, 0);
         }
+
+        if let Some(pos) = selected_block {
+            let model = Mat4::from_translation(pos.as_vec3());
+            let box_mvp = mvp * model;
+            gl.use_program(Some(self.line_program));
+            gl.uniform_matrix_4_f32_slice(
+                self.line_u_mvp_loc.as_ref(),
+                false,
+                &box_mvp.to_cols_array(),
+            );
+            gl.bind_vertex_array(Some(self.box_vao));
+            gl.draw_arrays(glow::LINES, 0, 24);
+        }
+
         gl.bind_vertex_array(None);
     }
 }
