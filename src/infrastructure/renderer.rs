@@ -162,12 +162,28 @@ impl GlRenderer {
         builder.register_tile("grass_side", blocks_dir);
         builder.register_tile("dirt", blocks_dir);
         builder.register_tile("stone", blocks_dir);
+        builder.register_tile("sand", blocks_dir);
+        builder.register_tile("wood_side", blocks_dir);
+        builder.register_tile("wood_top", blocks_dir);
+        builder.register_tile("leaves", blocks_dir);
+        builder.register_tile("cactus_side", blocks_dir);
+        builder.register_tile("cactus_top", blocks_dir);
+        builder.register_tile("bedrock", blocks_dir);
 
         builder.map_all_faces(BlockId::Grass, "grass_side");
         builder.map_face(BlockId::Grass, BlockFace::Top, "grass_top");
         builder.map_face(BlockId::Grass, BlockFace::Bottom, "dirt");
         builder.map_all_faces(BlockId::Dirt, "dirt");
         builder.map_all_faces(BlockId::Stone, "stone");
+        builder.map_all_faces(BlockId::Sand, "sand");
+        builder.map_all_faces(BlockId::Wood, "wood_side");
+        builder.map_face(BlockId::Wood, BlockFace::Top, "wood_top");
+        builder.map_face(BlockId::Wood, BlockFace::Bottom, "wood_top");
+        builder.map_all_faces(BlockId::Leaves, "leaves");
+        builder.map_all_faces(BlockId::Cactus, "cactus_side");
+        builder.map_face(BlockId::Cactus, BlockFace::Top, "cactus_top");
+        builder.map_face(BlockId::Cactus, BlockFace::Bottom, "cactus_top");
+        builder.map_all_faces(BlockId::Bedrock, "bedrock");
 
         let atlas = builder.build(gl)?;
         let font_texture = load_bitmap_font(gl, Path::new("assets/textures/font.png"))?;

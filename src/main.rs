@@ -15,7 +15,7 @@ use glfw::{Action, Context, CursorMode, Key, MouseButton, WindowEvent, WindowHin
 use application::mesher::build_chunk_mesh;
 use application::world_service::WorldService;
 use domain::player::Player;
-use infrastructure::flat_generator::FlatWorldGenerator;
+use infrastructure::procedural_generator::ProceduralWorldGenerator;
 use infrastructure::renderer::GlRenderer;
 
 fn main() {
@@ -46,10 +46,10 @@ fn main() {
         unsafe { glow::Context::from_loader_function(|s| window.get_proc_address(s) as *const _) };
     let mut renderer = unsafe { GlRenderer::new(&gl).expect("Falha ao inicializar OpenGL") };
 
-    // Mundo plano de 5 blocos de profundidade (Y = 0..4), Void abaixo de Y = 0
-    let generator = FlatWorldGenerator::new(4);
+    let generator = ProceduralWorldGenerator::new(20261204);
+    let spawn_y = generator.surface_height_at(0, 0);
     let mut world = WorldService::new(generator, 6);
-    let mut player = Player::new(Vec3::new(0.5, 5.1, 0.5));
+    let mut player = Player::new(Vec3::new(0.5, spawn_y, 0.5));
 
     // Pré-carrega os chunks ao redor do spawn antes da física iniciar
     world.preload_around(player.position, 4);
@@ -83,8 +83,16 @@ fn main() {
     let mut frame_count = 0u32;
     let mut last_cursor: Option<(f64, f64)> = None;
     let mut viewport_size = (1280.0_f32, 720.0_f32);
-    let hotbar = [BlockId::Grass, BlockId::Dirt, BlockId::Stone];
-    let mut selected_slot: usize = 2; // Começa com Pedra selecionada
+    let hotbar = [
+        BlockId::Grass,
+        BlockId::Dirt,
+        BlockId::Stone,
+        BlockId::Sand,
+        BlockId::Wood,
+        BlockId::Leaves,
+        BlockId::Cactus,
+    ];
+    let mut selected_slot: usize = 0;
 
     while !window.should_close() {
         let now = Instant::now();
@@ -135,6 +143,10 @@ fn main() {
                 WindowEvent::Key(Key::Num1, _, Action::Press, _) => selected_slot = 0,
                 WindowEvent::Key(Key::Num2, _, Action::Press, _) => selected_slot = 1,
                 WindowEvent::Key(Key::Num3, _, Action::Press, _) => selected_slot = 2,
+                WindowEvent::Key(Key::Num4, _, Action::Press, _) => selected_slot = 3,
+                WindowEvent::Key(Key::Num5, _, Action::Press, _) => selected_slot = 4,
+                WindowEvent::Key(Key::Num6, _, Action::Press, _) => selected_slot = 5,
+                WindowEvent::Key(Key::Num7, _, Action::Press, _) => selected_slot = 6,
                 WindowEvent::Scroll(_, yoffset) => {
                     let len = hotbar.len() as isize;
                     let delta = if yoffset > 0.0 { -1 } else { 1 };

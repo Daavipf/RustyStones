@@ -5,6 +5,11 @@ pub enum BlockId {
     Grass = 1,
     Dirt = 2,
     Stone = 3,
+    Sand = 4,
+    Wood = 5,
+    Leaves = 6,
+    Cactus = 7,
+    Bedrock = 8,
 }
 
 impl BlockId {
@@ -20,6 +25,11 @@ impl BlockId {
             BlockId::Grass => [0.24, 0.65, 0.22],
             BlockId::Dirt => [0.48, 0.32, 0.19],
             BlockId::Stone => [0.45, 0.45, 0.48],
+            BlockId::Sand => [0.86, 0.82, 0.56],
+            BlockId::Wood => [0.40, 0.26, 0.13],
+            BlockId::Leaves => [0.16, 0.52, 0.16],
+            BlockId::Cactus => [0.14, 0.58, 0.22],
+            BlockId::Bedrock => [0.18, 0.18, 0.20],
         }
     }
 
@@ -30,6 +40,11 @@ impl BlockId {
             BlockId::Grass => "Grama",
             BlockId::Dirt => "Terra",
             BlockId::Stone => "Pedra",
+            BlockId::Sand => "Areia",
+            BlockId::Wood => "Madeira",
+            BlockId::Leaves => "Folhas",
+            BlockId::Cactus => "Cacto",
+            BlockId::Bedrock => "Rocha Matriz",
         }
     }
 }
