@@ -80,6 +80,15 @@ impl ItemId {
             ItemId::Food(f) => f.name(),
         }
     }
+
+    #[inline]
+    pub fn attack_damage(self) -> f32 {
+        match self {
+            ItemId::Block(BlockId::Cactus) => 3.0, // Bônus espinhoso ao bater segurando cacto
+            ItemId::Block(_) => 2.0,
+            ItemId::Food(_) => 1.5,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,5 +262,12 @@ impl Inventory {
                 }
             }
         }
+    }
+
+    #[inline]
+    pub fn held_attack_damage(&self) -> f32 {
+        self.selected_stack()
+            .map(|s| s.item.attack_damage())
+            .unwrap_or(1.5) // Dano base com a mão vazia
     }
 }

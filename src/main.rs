@@ -18,7 +18,7 @@ use domain::item_drop::DropWorld;
 use domain::physics::Aabb;
 use domain::player::Player;
 use domain::ports::{InputState, WorldAccess};
-use domain::raycast::raycast_voxel;
+use domain::raycast::{raycast_target, RayTarget};
 use infrastructure::procedural_generator::ProceduralWorldGenerator;
 use infrastructure::renderer::{GlRenderer, InventoryLayout};
 
@@ -295,45 +295,52 @@ fn main() {
         let player_center = player.position + Vec3::new(0.0, 0.9, 0.0);
         drop_world.update(dt, player_center, &mut inventory, &world);
 
-        let hit = if !inventory_open {
-            raycast_voxel(player.eye_position(), player.look_direction(), 6.0, &world)
+        let (block_hit, ray_target) = if !inventory_open {
+            raycast_target(
+                player.eye_position(),
+                player.look_direction(),
+                6.0, // Alcance para blocos
+                3.8, // Alcance corpo a corpo para entidades
+                &world,
+                &entity_world.entities,
+            )
         } else {
-            None
-        };
-
-        let hit_entity = if !inventory_open {
-            entity_world.raycast_entity(player.eye_position(), player.look_direction(), 3.8)
-        } else {
-            None
+            (None, None)
         };
 
         if input.primary_action {
-            if let Some((ent_id, _)) = hit_entity {
-                entity_world.damage_entity(ent_id, 4.0, player.position);
-            } else if let Some(hit) = hit {
-                let broken = world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
-                if broken.is_breakable() {
-                    world.set_block(
-                        hit.block_pos.x,
-                        hit.block_pos.y,
-                        hit.block_pos.z,
-                        BlockId::Air,
-                    );
-                    let center = hit.block_pos.as_vec3() + Vec3::splat(0.5);
-                    if let Some(drop_block) = broken.drop_block() {
-                        drop_world.spawn_drop(ItemId::Block(drop_block), 1, center);
-                    }
-                    if broken == BlockId::Leaves
-                        && ((hit.block_pos.x.wrapping_mul(31) ^ hit.block_pos.z.wrapping_mul(17))
-                            & 7
-                            == 0)
-                    {
-                        drop_world.spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
+            match ray_target {
+                Some(RayTarget::Entity(ent_hit)) => {
+                    let weapon_damage = inventory.held_attack_damage();
+                    entity_world.damage_entity(ent_hit.entity_id, weapon_damage, player.position);
+                }
+                Some(RayTarget::Block(hit)) => {
+                    let broken = world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
+                    if broken.is_breakable() {
+                        world.set_block(
+                            hit.block_pos.x,
+                            hit.block_pos.y,
+                            hit.block_pos.z,
+                            BlockId::Air,
+                        );
+                        let center = hit.block_pos.as_vec3() + Vec3::splat(0.5);
+                        if let Some(drop_block) = broken.drop_block() {
+                            drop_world.spawn_drop(ItemId::Block(drop_block), 1, center);
+                        }
+                        if broken == BlockId::Leaves
+                            && ((hit.block_pos.x.wrapping_mul(31)
+                                ^ hit.block_pos.z.wrapping_mul(17))
+                                & 7
+                                == 0)
+                        {
+                            drop_world.spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
+                        }
                     }
                 }
+                None => {}
             }
         } else if input.secondary_action {
-            if let Some(hit) = hit {
+            if let Some(hit) = block_hit {
                 if let Some(selected_stack) = inventory.selected_stack() {
                     if selected_stack.item.category() == ItemCategory::Block {
                         if let Some(block_to_place) = selected_stack.item.as_block() {
@@ -375,7 +382,7 @@ fn main() {
             renderer.render(
                 &gl,
                 mvp,
-                hit.map(|h| h.block_pos),
+                block_hit.map(|h| h.block_pos),
                 viewport_size,
                 &inventory,
                 inventory_open,

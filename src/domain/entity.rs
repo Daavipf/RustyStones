@@ -7,6 +7,7 @@ use super::pathfinding::{find_voxel_path, is_walkable_stand};
 use super::physics::Aabb;
 use super::player::Player;
 use super::ports::WorldAccess;
+use super::raycast::{raycast_entity, EntityHit};
 use glam::{IVec3, Vec3};
 
 const MOB_GRAVITY: f32 = 28.0;
@@ -411,17 +412,9 @@ impl EntityWorld {
         id
     }
 
-    /// Testa acerto de raio (ray vs AABB) para ataque corpo a corpo do jogador
-    pub fn raycast_entity(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<(u64, f32)> {
-        let mut closest: Option<(u64, f32)> = None;
-        for ent in &self.entities {
-            if let Some(t) = intersect_ray_aabb(origin, dir, ent.aabb(), max_dist) {
-                if closest.map_or(true, |(_, best_t)| t < best_t) {
-                    closest = Some((ent.id, t));
-                }
-            }
-        }
-        closest
+    #[inline]
+    pub fn raycast_entity(&self, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<EntityHit> {
+        raycast_entity(origin, dir, max_dist, &self.entities)
     }
 
     pub fn damage_entity(&mut self, id: u64, amount: f32, attacker_pos: Vec3) -> bool {
@@ -502,28 +495,4 @@ impl EntityWorld {
             }
         }
     }
-}
-
-fn intersect_ray_aabb(origin: Vec3, dir: Vec3, aabb: Aabb, max_dist: f32) -> Option<f32> {
-    let mut tmin = 0.0_f32;
-    let mut tmax = max_dist;
-
-    for axis in 0..3 {
-        let inv_d = if dir[axis].abs() > 1e-6 {
-            1.0 / dir[axis]
-        } else {
-            1e6
-        };
-        let mut t0 = (aabb.min[axis] - origin[axis]) * inv_d;
-        let mut t1 = (aabb.max[axis] - origin[axis]) * inv_d;
-        if inv_d < 0.0 {
-            std::mem::swap(&mut t0, &mut t1);
-        }
-        tmin = tmin.max(t0);
-        tmax = tmax.min(t1);
-        if tmax < tmin {
-            return None;
-        }
-    }
-    Some(tmin)
 }

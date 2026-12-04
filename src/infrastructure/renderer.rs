@@ -121,6 +121,7 @@ layout (location = 0) in vec3 a_pos;
 layout (location = 1) in float a_shade;
 layout (location = 2) in vec2 a_atlas_uv;
 layout (location = 3) in vec2 a_local_uv;
+layout (location = 4) in float a_hurt_flash;
 
 uniform mat4 u_mvp;
 
@@ -128,6 +129,7 @@ out float v_shade;
 out vec2 v_atlas_uv;
 out vec2 v_local_uv;
 out float v_dist;
+out float v_hurt_flash;
 
 void main() {
     vec4 world_pos = vec4(a_pos, 1.0);
@@ -136,6 +138,7 @@ void main() {
     v_atlas_uv = a_atlas_uv;
     v_local_uv = a_local_uv;
     v_dist = gl_Position.w;
+    v_hurt_flash = a_hurt_flash;
 }
 "#;
 
@@ -144,6 +147,7 @@ in float v_shade;
 in vec2 v_atlas_uv;
 in vec2 v_local_uv;
 in float v_dist;
+in float v_hurt_flash;
 
 uniform sampler2D u_atlas;
 
@@ -161,6 +165,10 @@ void main() {
     float border_mask = (1.0 - smoothstep(border_width * 0.5, border_width * 1.5, d)) * dist_fade;
 
     vec3 block_color = mix(tex_color, tex_color * 0.88, border_mask);
+
+    // Pisca o mob em vermelho durante os 0.5s de invulnerabilidade
+    block_color = mix(block_color, vec3(0.95, 0.12, 0.12), clamp(v_hurt_flash, 0.0, 0.72));
+
     vec3 sky_color = vec3(0.53, 0.81, 0.92);
     float fog_factor = clamp((v_dist - 64.0) / 48.0, 0.0, 1.0);
     frag_color = vec4(mix(block_color, sky_color, fog_factor), 1.0);
@@ -299,6 +307,8 @@ impl GlRenderer {
         gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 16);
         gl.enable_vertex_attrib_array(3);
         gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, stride, 24);
+        gl.enable_vertex_attrib_array(4);
+        gl.vertex_attrib_pointer_f32(4, 1, glow::FLOAT, false, stride, 32);
         gl.bind_vertex_array(None);
 
         // 3. Pipeline Wireframe
@@ -1060,6 +1070,7 @@ impl GlRenderer {
                         },
                     ],
                     local_uv: [0.5, 0.5],
+                    hurt_flash: 0.0,
                 });
             }
         }
@@ -1105,7 +1116,7 @@ impl GlRenderer {
                             part_rot: Quat,
                             size: Vec3,
                             block_tex: BlockId,
-                            hurt_tint: f32| {
+                            hurt_flash: f32| {
             let rect = self.atlas.get_uv(block_tex, BlockFace::South);
             let world_offset = base_pos + (rot_y * local_offset);
             let full_rot = rot_y * part_rot;
@@ -1113,7 +1124,7 @@ impl GlRenderer {
                 let p = world_offset + (full_rot * (Vec3::from(corner) * size));
                 verts.push(Vertex {
                     position: p.to_array(),
-                    shade: shade * hurt_tint,
+                    shade: shade * hurt_flash,
                     atlas_uv: [
                         if corner_uv[0] < 0.5 {
                             rect.u_min
@@ -1127,6 +1138,7 @@ impl GlRenderer {
                         },
                     ],
                     local_uv: [0.5, 0.5],
+                    hurt_flash: 0.0,
                 });
             }
         };
@@ -1134,10 +1146,12 @@ impl GlRenderer {
         for ent in entities {
             // Alinha yaw de forma que +X local aponte na direção de movimento
             let rot_y = Quat::from_rotation_y(-ent.yaw);
-            let hurt_tint = if ent.health.is_invulnerable() {
-                1.45
+
+            let hurt_flash = if ent.health.is_invulnerable() {
+                let pulse = (ent.health.invulnerability_timer * 24.0).sin().abs();
+                0.45 + 0.25 * pulse
             } else {
-                1.0
+                0.0
             };
             let swing = ent.walk_anim_phase.sin() * 0.45;
 
@@ -1152,7 +1166,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.95, 0.48, 0.52),
                         skin,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // Cabeça
                     push_box(
@@ -1162,7 +1176,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.42, 0.42, 0.42),
                         skin,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // 4 Patas
                     push_box(
@@ -1172,7 +1186,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(swing),
                         Vec3::new(0.18, 0.32, 0.18),
                         skin,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1181,7 +1195,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(-swing),
                         Vec3::new(0.18, 0.32, 0.18),
                         skin,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1190,7 +1204,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(-swing),
                         Vec3::new(0.18, 0.32, 0.18),
                         skin,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1199,7 +1213,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(swing),
                         Vec3::new(0.18, 0.32, 0.18),
                         skin,
-                        hurt_tint,
+                        hurt_flash,
                     );
                 }
                 MobKind::Sheep => {
@@ -1213,7 +1227,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(1.05, 0.62, 0.62),
                         wool,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // Cabeça
                     push_box(
@@ -1223,7 +1237,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.38, 0.38, 0.38),
                         face,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // 4 Pernas
                     push_box(
@@ -1233,7 +1247,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(swing),
                         Vec3::new(0.18, 0.48, 0.18),
                         face,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1242,7 +1256,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(-swing),
                         Vec3::new(0.18, 0.48, 0.18),
                         face,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1251,7 +1265,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(-swing),
                         Vec3::new(0.18, 0.48, 0.18),
                         face,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1260,7 +1274,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(swing),
                         Vec3::new(0.18, 0.48, 0.18),
                         face,
-                        hurt_tint,
+                        hurt_flash,
                     );
                 }
                 MobKind::Zombie => {
@@ -1275,7 +1289,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.46, 0.46, 0.46),
                         head_tex,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // Tronco
                     push_box(
@@ -1285,7 +1299,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.28, 0.62, 0.50),
                         torso_tex,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // Braços estendidos para frente (+X)
                     push_box(
@@ -1295,7 +1309,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.62, 0.20, 0.20),
                         head_tex,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1304,7 +1318,7 @@ impl GlRenderer {
                         Quat::IDENTITY,
                         Vec3::new(0.62, 0.20, 0.20),
                         head_tex,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     // Pernas articuladas
                     push_box(
@@ -1314,7 +1328,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(swing),
                         Vec3::new(0.22, 0.72, 0.22),
                         legs_tex,
-                        hurt_tint,
+                        hurt_flash,
                     );
                     push_box(
                         ent.position,
@@ -1323,7 +1337,7 @@ impl GlRenderer {
                         Quat::from_rotation_z(-swing),
                         Vec3::new(0.22, 0.72, 0.22),
                         legs_tex,
-                        hurt_tint,
+                        hurt_flash,
                     );
                 }
             }
