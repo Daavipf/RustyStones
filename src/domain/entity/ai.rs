@@ -15,12 +15,26 @@ impl Entity {
         player_pos: Vec3,
         dist_to_player: f32,
         world: &impl WorldAccess,
+        world_time: &super::super::world_time::WorldTime,
     ) -> (Vec3, f32) {
         // Transições de Estado (State Pattern)
         if self.kind.is_hostile() {
-            if dist_to_player <= 16.0 {
+            let local_sky = world.get_sky_light(
+                self.position.x.floor() as i32,
+                (self.position.y + 1.0).floor() as i32,
+                self.position.z.floor() as i32,
+            );
+            let effective_light =
+                ((local_sky as f32) * (world_time.sky_light_level() as f32 / 15.0)).round() as u8;
+
+            // Agressivo a 16 blocos no escuro/noite; alcance curto (4.5 blocos) sob luz plena
+            let aggro_range = if effective_light <= 7 { 16.0 } else { 4.5 };
+
+            if dist_to_player <= aggro_range {
                 self.state = MobState::Chase;
-            } else if dist_to_player > 22.0 && !matches!(self.state, MobState::Idle { .. }) {
+            } else if dist_to_player > aggro_range + 6.0
+                && !matches!(self.state, MobState::Idle { .. })
+            {
                 self.state = MobState::Idle { timer: 2.0 };
                 self.path.clear();
             }

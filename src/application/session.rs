@@ -42,7 +42,7 @@ impl WorldSession {
         let mut entity_world = EntityWorld::new(seed);
         entity_world.spawn(MobKind::Pig, pig_pos);
         entity_world.spawn(MobKind::Sheep, sheep_pos);
-        entity_world.spawn(MobKind::Zombie, zombie_pos);
+        let _ = zombie_pos;
 
         let world_time = WorldTime::new();
         let game_events = EventBus::new();

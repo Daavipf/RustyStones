@@ -154,6 +154,7 @@ impl Entity {
         dt: f32,
         player: &mut Player,
         world: &impl WorldAccess,
+        world_time: &super::world_time::WorldTime,
         events: &mut EventBus,
     ) {
         self.health.tick(dt);
@@ -164,8 +165,9 @@ impl Entity {
         let to_player = player.position - self.position;
         let dist_to_player = to_player.length();
 
-        // 1. Máquina de estados e navegação
-        let (wish_dir, speed_mult) = self.step_ai(dt, player.position, dist_to_player, world);
+        // 1. Máquina de estados e navegação sensível à luz/horário
+        let (wish_dir, speed_mult) =
+            self.step_ai(dt, player.position, dist_to_player, world, world_time);
 
         // 2. Integração de movimento, gravidade, colisão AABB e pulo de degrau
         self.step_physics(dt, wish_dir, speed_mult, world);

@@ -175,7 +175,8 @@ impl AppRuntime {
         let elapsed = now.duration_since(self.fps_timer).as_secs_f32();
         if elapsed >= 0.5 {
             self.current_fps = self.frame_count as f32 / elapsed;
-            self.hud_text = format!("");
+            let wt = &self.session.world_time;
+            self.hud_text = format!("{} ({})", wt.formatted_clock(), wt.period().as_str());
             self.frame_count = 0;
             self.fps_timer = now;
         }
@@ -374,6 +375,7 @@ impl AppRuntime {
             dt,
             &mut self.session.player,
             &self.world,
+            &self.session.world_time,
             &mut self.session.drop_world,
             &mut self.session.game_events,
         );
