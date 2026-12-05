@@ -1,5 +1,5 @@
 use super::ports::WorldAccess;
-use glam::Vec3;
+use glam::{IVec3, Vec3};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Aabb {
@@ -18,6 +18,23 @@ impl Aabb {
                 feet_pos.z + half_w,
             ),
         }
+    }
+
+    pub fn unit_block(pos: IVec3) -> Self {
+        let min = pos.as_vec3();
+        Self {
+            min,
+            max: min + Vec3::ONE,
+        }
+    }
+
+    pub fn overlaps(&self, other: &Aabb) -> bool {
+        self.min.x < other.max.x
+            && self.max.x > other.min.x
+            && self.min.y < other.max.y
+            && self.max.y > other.min.y
+            && self.min.z < other.max.z
+            && self.max.z > other.min.z
     }
 
     pub fn intersects_world(&self, world: &impl WorldAccess) -> bool {
@@ -39,4 +56,49 @@ impl Aabb {
         }
         false
     }
+}
+
+/// Resolve o deslocamento no passo `dt` eixo por eixo contra blocos sólidos.
+/// Retorna `(on_ground, hit_horizontal)`.
+pub fn resolve_axis_collisions(
+    pos: &mut Vec3,
+    vel: &mut Vec3,
+    width: f32,
+    height: f32,
+    dt: f32,
+    world: &impl WorldAccess,
+) -> (bool, bool) {
+    let mut on_ground = false;
+    let mut hit_horizontal = false;
+
+    // 1. Eixo Y
+    let prev_y = pos.y;
+    pos.y += vel.y * dt;
+    if Aabb::from_feet(*pos, width, height).intersects_world(world) {
+        if vel.y < 0.0 {
+            on_ground = true;
+        }
+        pos.y = prev_y;
+        vel.y = 0.0;
+    }
+
+    // 2. Eixo X
+    let prev_x = pos.x;
+    pos.x += vel.x * dt;
+    if Aabb::from_feet(*pos, width, height).intersects_world(world) {
+        pos.x = prev_x;
+        vel.x = 0.0;
+        hit_horizontal = true;
+    }
+
+    // 3. Eixo Z
+    let prev_z = pos.z;
+    pos.z += vel.z * dt;
+    if Aabb::from_feet(*pos, width, height).intersects_world(world) {
+        pos.z = prev_z;
+        vel.z = 0.0;
+        hit_horizontal = true;
+    }
+
+    (on_ground, hit_horizontal)
 }

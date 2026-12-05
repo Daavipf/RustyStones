@@ -1,7 +1,7 @@
 use glam::Vec3;
 
 use super::inventory::{Inventory, ItemId};
-use super::physics::Aabb;
+use super::physics::resolve_axis_collisions;
 use super::ports::WorldAccess;
 
 const DROP_GRAVITY: f32 = 22.0;
@@ -66,7 +66,9 @@ impl DropWorld {
         inventory: &mut Inventory,
         world: &impl WorldAccess,
     ) {
+        let half = DROP_SIZE * 0.5;
         let mut i = 0;
+
         while i < self.drops.len() {
             let drop = &mut self.drops[i];
             drop.age += dt;
@@ -98,52 +100,23 @@ impl DropWorld {
                 drop.velocity.x *= (1.0 - 5.0 * dt).max(0.0);
                 drop.velocity.z *= (1.0 - 5.0 * dt).max(0.0);
 
-                let half = DROP_SIZE * 0.5;
+                let pre_impact_vy = drop.velocity.y;
+                let mut feet_pos = drop.position - Vec3::new(0.0, half, 0.0);
 
-                // Eixo Y
-                let dy = drop.velocity.y * dt;
-                drop.position.y += dy;
-                if Aabb::from_feet(
-                    drop.position - Vec3::new(0.0, half, 0.0),
+                let (on_ground, _) = resolve_axis_collisions(
+                    &mut feet_pos,
+                    &mut drop.velocity,
                     DROP_SIZE,
                     DROP_SIZE,
-                )
-                .intersects_world(world)
-                {
-                    drop.position.y -= dy;
-                    if drop.velocity.y < -1.5 {
-                        drop.velocity.y = -drop.velocity.y * 0.35; // Pequeno quique
-                    } else {
-                        drop.velocity.y = 0.0;
-                    }
-                }
+                    dt,
+                    world,
+                );
 
-                // Eixo X
-                let dx = drop.velocity.x * dt;
-                drop.position.x += dx;
-                if Aabb::from_feet(
-                    drop.position - Vec3::new(0.0, half, 0.0),
-                    DROP_SIZE,
-                    DROP_SIZE,
-                )
-                .intersects_world(world)
-                {
-                    drop.position.x -= dx;
-                    drop.velocity.x = 0.0;
-                }
+                drop.position = feet_pos + Vec3::new(0.0, half, 0.0);
 
-                // Eixo Z
-                let dz = drop.velocity.z * dt;
-                drop.position.z += dz;
-                if Aabb::from_feet(
-                    drop.position - Vec3::new(0.0, half, 0.0),
-                    DROP_SIZE,
-                    DROP_SIZE,
-                )
-                .intersects_world(world)
-                {
-                    drop.position.z -= dz;
-                    drop.velocity.z = 0.0;
+                // Mantém o pequeno quique ao atingir o chão
+                if on_ground && pre_impact_vy < -1.5 {
+                    drop.velocity.y = -pre_impact_vy * 0.35;
                 }
             }
 
