@@ -99,4 +99,22 @@ impl BlockId {
             },
         }
     }
+
+    /// Atenuação de luz (0..=15) causada por este bloco.
+    /// - `0`: Totalmente transparente (`Air`)
+    /// - `1`: Translúcido (`Leaves` — filtra luz solar gradualmente)
+    /// - `15`: Totalmente opaco
+    #[inline]
+    pub fn light_opacity(self) -> u8 {
+        match self {
+            BlockId::Air => 0,
+            BlockId::Leaves => 1,
+            _ => 15,
+        }
+    }
+
+    #[inline]
+    pub fn is_opaque(self) -> bool {
+        self.light_opacity() >= 15
+    }
 }

@@ -5,9 +5,9 @@ use crate::application::game_state::GameState;
 use crate::application::launch_config::WorldLaunchConfig;
 use crate::application::session::WorldSession;
 use crate::domain::ports::InputState;
-use crate::infrastructure::renderer::InventoryLayout;
 use crate::infrastructure::ui_menu::{
-    GameOverLayout, MainMenuLayout, MenuAction, PauseMenuLayout, SeedInputFieldState,
+    GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout,
+    SeedInputFieldState,
 };
 
 /// Contexto mutável compartilhado durante o despacho de eventos da janela GLFW.
@@ -19,6 +19,7 @@ pub struct WindowInputContext<'a> {
     pub launch_config: &'a mut WorldLaunchConfig,
     pub seed_field_state: &'a mut SeedInputFieldState,
     pub inventory_open: &'a mut bool,
+    pub debug_overlay_open: &'a mut bool,
     pub viewport_size: &'a mut (f32, f32),
     pub cursor_screen_pos: &'a mut (f32, f32),
     pub last_cursor: &'a mut Option<(f64, f64)>,
@@ -57,6 +58,9 @@ pub fn process_window_event(
             if *ctx.game_state == GameState::MainMenu && ctx.seed_field_state.is_focused =>
         {
             pending_menu_action = Some(MenuAction::StartWorld);
+        }
+        WindowEvent::Key(Key::F3, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
+            *ctx.debug_overlay_open = !*ctx.debug_overlay_open;
         }
         WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
             if *ctx.game_state == GameState::Playing && *ctx.inventory_open {

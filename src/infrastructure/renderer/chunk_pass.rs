@@ -5,7 +5,7 @@ use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::chunk::ChunkCoord;
 
 use super::gl_utils::{configure_vertex_attribs, GpuMesh};
-use super::GlRenderer;
+use super::{AtmosphereParams, GlRenderer};
 
 impl GlRenderer {
     pub unsafe fn upload_chunk_mesh(
@@ -69,13 +69,31 @@ impl GlRenderer {
         }
     }
 
-    pub(super) unsafe fn draw_chunks(&self, gl: &glow::Context, mvp: Mat4) {
+    pub(super) unsafe fn draw_chunks(
+        &self,
+        gl: &glow::Context,
+        mvp: Mat4,
+        atmosphere: AtmosphereParams,
+    ) {
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas.texture));
 
         gl.use_program(Some(self.program));
         gl.uniform_1_i32(self.u_atlas_loc.as_ref(), 0);
         gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
+        gl.uniform_1_f32(self.u_daylight_loc.as_ref(), atmosphere.daylight);
+        gl.uniform_3_f32(
+            self.u_sky_color_loc.as_ref(),
+            atmosphere.sky_color.x,
+            atmosphere.sky_color.y,
+            atmosphere.sky_color.z,
+        );
+        gl.uniform_3_f32(
+            self.u_fog_color_loc.as_ref(),
+            atmosphere.fog_color.x,
+            atmosphere.fog_color.y,
+            atmosphere.fog_color.z,
+        );
 
         for gpu in self.meshes.values() {
             gl.bind_vertex_array(Some(gpu.vao));

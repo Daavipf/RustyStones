@@ -8,8 +8,7 @@ mod hud_primitives;
 mod mob_models;
 mod shaders;
 
-pub use hud_inventory::InventoryLayout;
-pub use hud_primitives::UiRenderContext;
+pub use hud_primitives::{DebugOverlayInfo, UiRenderContext};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,6 +22,7 @@ use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
 use crate::domain::entity::Entity;
 use crate::domain::item_drop::DroppedItem;
+use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::BlockFace;
 use crate::infrastructure::texture_loader::{
     load_bitmap_font, AtlasBuilder, TextureAtlas, UiAtlas,
@@ -39,10 +39,34 @@ use shaders::{
     LINE_VERTEX_SHADER, VERTEX_SHADER,
 };
 
+/// Parâmetros atmosféricos calculados pelo `WorldTime` e enviados aos shaders 3D.
+#[derive(Debug, Clone, Copy)]
+pub struct AtmosphereParams {
+    /// Fator contínuo de luz solar (`0.0` noite profunda a `1.0` meio-dia).
+    pub daylight: f32,
+    /// Cor RGB normalizada (`0.0..=1.0`) da abóbada celeste e do `gl.clear_color`.
+    pub sky_color: Vec3,
+    /// Cor RGB normalizada (`0.0..=1.0`) do horizonte/névoa.
+    pub fog_color: Vec3,
+}
+
+impl Default for AtmosphereParams {
+    fn default() -> Self {
+        Self {
+            daylight: 1.0,
+            sky_color: Vec3::new(0.47, 0.66, 1.00),
+            fog_color: Vec3::new(0.70, 0.82, 0.98),
+        }
+    }
+}
+
 pub struct GlRenderer {
     program: glow::Program,
     u_mvp_loc: Option<glow::UniformLocation>,
     u_atlas_loc: Option<glow::UniformLocation>,
+    u_daylight_loc: Option<glow::UniformLocation>,
+    u_sky_color_loc: Option<glow::UniformLocation>,
+    u_fog_color_loc: Option<glow::UniformLocation>,
     meshes: HashMap<ChunkCoord, GpuMesh>,
     pub atlas: TextureAtlas,
     font_texture: glow::Texture,
@@ -107,10 +131,20 @@ impl GlRenderer {
         gl.enable(glow::CULL_FACE);
         gl.cull_face(glow::BACK);
         gl.front_face(glow::CCW);
-        gl.clear_color(0.53, 0.81, 0.92, 1.0);
+
+        let default_atmo = AtmosphereParams::default();
+        gl.clear_color(
+            default_atmo.sky_color.x,
+            default_atmo.sky_color.y,
+            default_atmo.sky_color.z,
+            1.0,
+        );
 
         let u_mvp_loc = gl.get_uniform_location(program, "u_mvp");
         let u_atlas_loc = gl.get_uniform_location(program, "u_atlas");
+        let u_daylight_loc = gl.get_uniform_location(program, "u_daylight");
+        let u_sky_color_loc = gl.get_uniform_location(program, "u_sky_color");
+        let u_fog_color_loc = gl.get_uniform_location(program, "u_fog_color");
 
         let drop_vao = gl.create_vertex_array()?;
         let drop_vbo = gl.create_buffer()?;
@@ -140,6 +174,9 @@ impl GlRenderer {
             program,
             u_mvp_loc,
             u_atlas_loc,
+            u_daylight_loc,
+            u_sky_color_loc,
+            u_fog_color_loc,
             meshes: HashMap::new(),
             atlas,
             font_texture,
@@ -189,14 +226,19 @@ impl GlRenderer {
         viewport_size: (f32, f32),
         drops: &[DroppedItem],
         entities: &[Entity],
+        world: &impl WorldAccess,
+        atmosphere: AtmosphereParams,
         ui: &UiRenderContext<'_>,
     ) {
+        let horizon_clear = atmosphere.fog_color.lerp(atmosphere.sky_color, 0.45);
+        gl.clear_color(horizon_clear.x, horizon_clear.y, horizon_clear.z, 1.0);
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
-        self.draw_chunks(gl, mvp);
+
+        self.draw_chunks(gl, mvp, atmosphere);
 
         if ui.game_state != GameState::MainMenu {
-            self.render_drops(gl, mvp, drops);
-            self.render_entities(gl, mvp, entities);
+            self.render_drops(gl, mvp, drops, world, atmosphere);
+            self.render_entities(gl, mvp, entities, world, atmosphere);
         }
 
         if ui.game_state.should_render_gameplay_hud() {

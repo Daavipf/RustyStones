@@ -2,7 +2,61 @@ use crate::application::game_state::GameState;
 use crate::infrastructure::texture_loader::{TextureAtlas, UiAtlas};
 
 use super::hud_inventory::build_inventory_overlay_vertices;
-use super::hud_primitives::{draw_stack_in_slot, draw_text, push_quad, HudVertex, UiRenderContext};
+use super::hud_primitives::{
+    draw_stack_in_slot, draw_text, push_quad, DebugOverlayInfo, HudVertex, UiRenderContext,
+};
+
+fn draw_debug_overlay(verts: &mut Vec<HudVertex>, viewport_width: f32, debug: &DebugOverlayInfo) {
+    let scale = 1.6;
+    let char_w = 8.0 * scale;
+    let line_height = 18.0;
+    let pad_x = 4.0;
+    let pad_y = 2.0;
+    let margin = 10.0;
+    let bg_color = [0.10, 0.10, 0.12, 0.62];
+    let text_color = [0.95, 0.95, 0.95, 0.98];
+
+    // Coluna Esquerda
+    let mut y_left = margin;
+    for line in &debug.left_lines {
+        if !line.is_empty() {
+            let text_w = line.chars().count() as f32 * char_w;
+            push_quad(
+                verts,
+                margin - pad_x,
+                y_left - pad_y,
+                text_w + pad_x * 2.0,
+                line_height,
+                [0.0; 4],
+                bg_color,
+                0.0,
+            );
+            draw_text(verts, line, margin, y_left, scale, text_color);
+        }
+        y_left += line_height;
+    }
+
+    // Coluna Direita
+    let mut y_right = margin;
+    for line in &debug.right_lines {
+        if !line.is_empty() {
+            let text_w = line.chars().count() as f32 * char_w;
+            let x = (viewport_width - margin - text_w).floor();
+            push_quad(
+                verts,
+                x - pad_x,
+                y_right - pad_y,
+                text_w + pad_x * 2.0,
+                line_height,
+                [0.0; 4],
+                bg_color,
+                0.0,
+            );
+            draw_text(verts, line, x, y_right, scale, text_color);
+        }
+        y_right += line_height;
+    }
+}
 
 pub fn build_gameplay_hud_vertices(
     verts: &mut Vec<HudVertex>,
@@ -14,15 +68,22 @@ pub fn build_gameplay_hud_vertices(
 ) {
     let inventory = ui.inventory;
 
-    // 1. Texto HUD superior esquerdo (FPS e Coordenadas)
-    draw_text(
-        verts,
-        ui.hud_debug_text,
-        14.0,
-        14.0,
-        2.0,
-        [1.0, 1.0, 1.0, 0.95],
-    );
+    // 1. Texto HUD superior esquerdo ou Tela de Debug (F3)
+    if let Some(debug) = ui.debug_info {
+        draw_debug_overlay(verts, width, debug);
+    } else {
+        draw_text(
+            verts,
+            ui.hud_debug_text,
+            14.0,
+            14.0,
+            2.0,
+            [1.0, 1.0, 1.0, 0.95],
+        );
+    }
+
+    // 2. Mira (Crosshair) centralizada (somente em Playing e com inventário fechado)
+    // ... restante do arquivo inalterado
 
     // 2. Mira (Crosshair) centralizada (somente em Playing e com inventário fechado)
     if ui.game_state == GameState::Playing && !ui.inventory_open {
@@ -177,30 +238,32 @@ pub fn build_gameplay_hud_vertices(
     }
 
     // 5. Barra de progresso ao comer (1.2s) e flash de dano
-    if ui.eat_progress > 0.0 {
-        let (pb_w, pb_h) = (140.0, 8.0);
-        let pb_x = ((width - pb_w) * 0.5).floor();
-        let pb_y = (height * 0.5 + 24.0).floor();
-        push_quad(
-            verts,
-            pb_x,
-            pb_y,
-            pb_w,
-            pb_h,
-            [0.0; 4],
-            [0.1, 0.1, 0.1, 0.8],
-            0.0,
-        );
-        push_quad(
-            verts,
-            pb_x + 1.0,
-            pb_y + 1.0,
-            (pb_w - 2.0) * ui.eat_progress,
-            pb_h - 2.0,
-            [0.0; 4],
-            [0.95, 0.72, 0.2, 0.95],
-            0.0,
-        );
+    if let Some(progress) = ui.eat_progress {
+        if progress > 0.0 {
+            let (pb_w, pb_h) = (140.0, 8.0);
+            let pb_x = ((width - pb_w) * 0.5).floor();
+            let pb_y = (height * 0.5 + 24.0).floor();
+            push_quad(
+                verts,
+                pb_x,
+                pb_y,
+                pb_w,
+                pb_h,
+                [0.0; 4],
+                [0.1, 0.1, 0.1, 0.8],
+                0.0,
+            );
+            push_quad(
+                verts,
+                pb_x + 1.0,
+                pb_y + 1.0,
+                (pb_w - 2.0) * progress.clamp(0.0, 1.0),
+                pb_h - 2.0,
+                [0.0; 4],
+                [0.95, 0.72, 0.2, 0.95],
+                0.0,
+            );
+        }
     }
 
     if ui.damage_flash > 0.0 {

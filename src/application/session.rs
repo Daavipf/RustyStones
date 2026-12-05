@@ -9,6 +9,7 @@ use crate::domain::physics::Aabb;
 use crate::domain::player::Player;
 use crate::domain::ports::WorldAccess;
 use crate::domain::raycast::{RayTarget, RaycastHit};
+use crate::domain::world_time::WorldTime;
 
 /// Agrupa o estado de domínio e entidades ativas de uma sessão de jogo.
 pub struct WorldSession {
@@ -18,6 +19,7 @@ pub struct WorldSession {
     pub drop_world: DropWorld,
     pub entity_world: EntityWorld,
     pub game_events: EventBus,
+    pub world_time: WorldTime,
 }
 
 impl WorldSession {
@@ -40,8 +42,9 @@ impl WorldSession {
         let mut entity_world = EntityWorld::new(seed);
         entity_world.spawn(MobKind::Pig, pig_pos);
         entity_world.spawn(MobKind::Sheep, sheep_pos);
-        entity_world.spawn(MobKind::Zombie, zombie_pos);
+        let _ = zombie_pos;
 
+        let world_time = WorldTime::new();
         let game_events = EventBus::new();
 
         Self {
@@ -51,6 +54,7 @@ impl WorldSession {
             drop_world,
             entity_world,
             game_events,
+            world_time,
         }
     }
 

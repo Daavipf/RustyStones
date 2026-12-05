@@ -10,15 +10,22 @@ use crate::application::game_state::GameState;
 use crate::application::launch_config::WorldLaunchConfig;
 use crate::application::session::WorldSession;
 use crate::application::world_service::WorldService;
+use crate::domain::chunk::{CHUNK_DEPTH, CHUNK_WIDTH};
 use crate::domain::events::GameEvent;
 use crate::domain::ports::InputState;
+use crate::domain::ports::WorldAccess;
 use crate::domain::raycast::raycast_target;
+use crate::domain::raycast::RaycastHit;
 use crate::infrastructure::procedural_generator::ProceduralWorldGenerator;
-use crate::infrastructure::renderer::{GlRenderer, UiRenderContext};
+use crate::infrastructure::renderer::{
+    AtmosphereParams, DebugOverlayInfo, GlRenderer, UiRenderContext,
+};
 use crate::infrastructure::ui_menu::{MenuAction, SeedInputFieldState};
 
 use input_handler::{process_window_event, sample_continuous_input, WindowInputContext};
-use menu_actions::{execute_menu_action, sync_world_meshes_to_gpu, MenuActionContext};
+use menu_actions::{
+    execute_menu_action, sync_world_meshes_budget, sync_world_meshes_to_gpu, MenuActionContext,
+};
 
 /// Estado completo de execução da janela, renderizador e sessão de mundo.
 pub struct AppRuntime {
@@ -42,6 +49,9 @@ pub struct AppRuntime {
     inventory_open: bool,
     cursor_screen_pos: (f32, f32),
     damage_flash: f32,
+    debug_overlay_open: bool,
+    current_fps: f32,
+    debug_info: DebugOverlayInfo,
 }
 
 impl AppRuntime {
@@ -58,7 +68,7 @@ impl AppRuntime {
             .create_window(
                 1280,
                 720,
-                "Voxel Craft - Rust Pure",
+                "Rusty Stones - Pure Rust",
                 glfw::WindowMode::Windowed,
             )
             .expect("Falha ao criar janela");
@@ -101,15 +111,12 @@ impl AppRuntime {
             zombie_pos,
         );
 
-        world.preload_around(session.player.position, 4);
+        world.preload_around(session.player.position, 3);
         unsafe {
             sync_world_meshes_to_gpu(&gl, &mut renderer, &mut world, std::iter::empty());
         }
 
-        let hud_text = format!(
-            "FPS: 60 | XYZ: {:.1}, {:.1}, {:.1}",
-            session.player.position.x, session.player.position.y, session.player.position.z
-        );
+        let hud_text = format!("");
 
         Self {
             glfw,
@@ -132,6 +139,9 @@ impl AppRuntime {
             inventory_open: false,
             cursor_screen_pos: (640.0, 360.0),
             damage_flash: 0.0,
+            debug_overlay_open: false,
+            current_fps: 60.0,
+            debug_info: DebugOverlayInfo::default(),
         }
     }
 
@@ -164,14 +174,9 @@ impl AppRuntime {
 
         let elapsed = now.duration_since(self.fps_timer).as_secs_f32();
         if elapsed >= 0.5 {
-            let fps = self.frame_count as f32 / elapsed;
-            self.hud_text = format!(
-                "FPS: {:.0} | XYZ: {:.1}, {:.1}, {:.1}",
-                fps,
-                self.session.player.position.x,
-                self.session.player.position.y,
-                self.session.player.position.z
-            );
+            self.current_fps = self.frame_count as f32 / elapsed;
+            let wt = &self.session.world_time;
+            self.hud_text = format!("{} ({})", wt.formatted_clock(), wt.period().as_str());
             self.frame_count = 0;
             self.fps_timer = now;
         }
@@ -193,6 +198,7 @@ impl AppRuntime {
             launch_config: &mut self.launch_config,
             seed_field_state: &mut self.seed_field_state,
             inventory_open: &mut self.inventory_open,
+            debug_overlay_open: &mut self.debug_overlay_open,
             viewport_size: &mut self.viewport_size,
             cursor_screen_pos: &mut self.cursor_screen_pos,
             last_cursor: &mut self.last_cursor,
@@ -210,6 +216,114 @@ impl AppRuntime {
         }
 
         (input, pending_menu_action)
+    }
+
+    fn build_debug_overlay_info(&self, block_hit: Option<RaycastHit>) -> DebugOverlayInfo {
+        let pos = self.session.player.position;
+        let eye = self.session.player.eye_position();
+        let look = self.session.player.look_direction();
+
+        let bx = pos.x.floor() as i32;
+        let by = pos.y.floor() as i32;
+        let bz = pos.z.floor() as i32;
+
+        let eye_bx = eye.x.floor() as i32;
+        let eye_by = eye.y.floor() as i32;
+        let eye_bz = eye.z.floor() as i32;
+
+        let cx = bx.div_euclid(CHUNK_WIDTH as i32);
+        let cz = bz.div_euclid(CHUNK_DEPTH as i32);
+        let lx = bx.rem_euclid(CHUNK_WIDTH as i32);
+        let lz = bz.rem_euclid(CHUNK_DEPTH as i32);
+
+        let facing = if look.x.abs() > look.z.abs() {
+            if look.x > 0.0 {
+                "Leste (+X)"
+            } else {
+                "Oeste (-X)"
+            }
+        } else if look.z > 0.0 {
+            "Sul (+Z)"
+        } else {
+            "Norte (-Z)"
+        };
+
+        let feet_sky = self.world.get_sky_light(bx, by, bz);
+        let eye_sky = self.world.get_sky_light(eye_bx, eye_by, eye_bz);
+        let wt = &self.session.world_time;
+        let global_sky = wt.sky_light_level();
+        let effective_sky = ((eye_sky as f32) * (global_sky as f32 / 15.0)).round() as u8;
+
+        let left_lines = vec![
+            "Rusty Stones (Pure Rust / OpenGL 3.3)".to_string(),
+            format!(
+                "{:.0} fps | Estado: {:?}",
+                self.current_fps, self.game_state
+            ),
+            String::new(),
+            format!("XYZ: {:.3} / {:.5} / {:.3}", pos.x, pos.y, pos.z),
+            format!("Block: {} {} {}", bx, by, bz),
+            format!("Chunk: {} {} in {} {}", lx, by, cx, cz),
+            format!(
+                "Facing: {} ({:.2}, {:.2}, {:.2})",
+                facing, look.x, look.y, look.z
+            ),
+            String::new(),
+            format!(
+                "Local Light: {} sky (pes: {}, olhos: {})",
+                effective_sky, feet_sky, eye_sky
+            ),
+            format!(
+                "Global Sky: {}/15 (Sol: {:.0}%)",
+                global_sky,
+                wt.sun_intensity() * 100.0
+            ),
+            format!(
+                "Tempo: Dia {} | {} ({}) [tick {}/24000]",
+                wt.day_count(),
+                wt.formatted_clock(),
+                wt.period().as_str(),
+                wt.day_ticks()
+            ),
+        ];
+
+        let mut right_lines = vec![
+            format!("Seed: {}", self.launch_config.seed),
+            format!(
+                "Entidades: {} | Drops: {}",
+                self.session.entity_world.entities.len(),
+                self.session.drop_world.drops.len()
+            ),
+            format!(
+                "Vida: {:.1}/20 | Fome: {:.1}/20",
+                self.session.player.health.current, self.session.player.hunger
+            ),
+            String::new(),
+        ];
+
+        if let Some(hit) = block_hit {
+            let hpos = hit.block_pos;
+            let block = self.world.get_block(hpos.x, hpos.y, hpos.z);
+            let adj = hpos + hit.face_normal;
+            let face_sky = self.world.get_sky_light(adj.x, adj.y, adj.z);
+            right_lines.push(format!(
+                "Targeted Block: {}, {}, {}",
+                hpos.x, hpos.y, hpos.z
+            ));
+            right_lines.push(format!(
+                "Block: {} (opacidade: {})",
+                block.name(),
+                block.light_opacity()
+            ));
+            right_lines.push(format!("Face Sky Light: {}/15", face_sky));
+        } else {
+            right_lines.push("Targeted Block: Nenhum".to_string());
+        }
+
+        DebugOverlayInfo {
+            left_lines,
+            right_lines,
+        }
     }
 
     fn apply_menu_action(&mut self, action: MenuAction) {
@@ -239,9 +353,15 @@ impl AppRuntime {
 
         self.damage_flash = (self.damage_flash - dt * 2.5).max(0.0);
 
+        if self.game_state == GameState::Playing {
+            self.session
+                .world_time
+                .update(dt, &mut self.session.game_events);
+        }
+
         let (_, unloaded) = self.world.update_around(self.session.player.position);
         unsafe {
-            sync_world_meshes_to_gpu(&self.gl, &mut self.renderer, &mut self.world, unloaded);
+            sync_world_meshes_budget(&self.gl, &mut self.renderer, &mut self.world, unloaded, 2);
         }
 
         self.session.player.update(
@@ -255,6 +375,7 @@ impl AppRuntime {
             dt,
             &mut self.session.player,
             &self.world,
+            &self.session.world_time,
             &mut self.session.drop_world,
             &mut self.session.game_events,
         );
@@ -310,6 +431,10 @@ impl AppRuntime {
             }
         }
 
+        if self.debug_overlay_open {
+            self.debug_info = self.build_debug_overlay_info(block_hit);
+        }
+
         block_hit.map(|h| h.block_pos)
     }
 
@@ -335,15 +460,29 @@ impl AppRuntime {
     }
 
     fn render_frame(&mut self, mvp: Mat4, selected_block: Option<IVec3>) {
+        let debug_info = if self.debug_overlay_open && self.game_state == GameState::Playing {
+            Some(&self.debug_info)
+        } else {
+            None
+        };
+
+        let wt = &self.session.world_time;
+        let atmosphere = AtmosphereParams {
+            daylight: wt.sun_intensity(),
+            sky_color: wt.sky_color(),
+            fog_color: wt.fog_color(),
+        };
+
         let ui_context = UiRenderContext {
             game_state: self.game_state,
             inventory: &self.session.inventory,
             inventory_open: self.inventory_open,
             cursor_pos: self.cursor_screen_pos,
             hud_debug_text: &self.hud_text,
+            debug_info,
             health: self.session.player.health.current,
             hunger: self.session.player.hunger,
-            eat_progress: self.session.player.eat_progress(),
+            eat_progress: Some(self.session.player.eat_progress()),
             damage_flash: self.damage_flash,
             launch_config: &self.launch_config,
             seed_field_state: &self.seed_field_state,
@@ -357,6 +496,8 @@ impl AppRuntime {
                 self.viewport_size,
                 &self.session.drop_world.drops,
                 &self.session.entity_world.entities,
+                &self.world,
+                atmosphere,
                 &ui_context,
             );
         }

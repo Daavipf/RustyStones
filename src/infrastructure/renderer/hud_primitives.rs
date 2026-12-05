@@ -15,6 +15,14 @@ pub struct HudVertex {
     pub tex_mode: f32, // 0.0 = cor sólida, 1.0 = atlas blocos, 2.0 = fonte, 3.0 = atlas UI
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct DebugOverlayInfo {
+    /// Linhas alinhadas à esquerda (FPS, XYZ, Bloco, Chunk, Facing, Luz, Tempo)
+    pub left_lines: Vec<String>,
+    /// Linhas alinhadas à direita (Seed, Entidades, Drops, Status, Bloco Mirado)
+    pub right_lines: Vec<String>,
+}
+
 /// Dados consolidados de interface e estado passados para o pipeline 2D do `GlRenderer`.
 pub struct UiRenderContext<'a> {
     pub game_state: GameState,
@@ -22,9 +30,10 @@ pub struct UiRenderContext<'a> {
     pub inventory_open: bool,
     pub cursor_pos: (f32, f32),
     pub hud_debug_text: &'a str,
+    pub debug_info: Option<&'a DebugOverlayInfo>, // <-- NOVO
     pub health: f32,
     pub hunger: f32,
-    pub eat_progress: f32,
+    pub eat_progress: Option<f32>,
     pub damage_flash: f32,
     pub launch_config: &'a WorldLaunchConfig,
     pub seed_field_state: &'a SeedInputFieldState,
