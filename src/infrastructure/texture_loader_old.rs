@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+/*use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -665,3 +665,4 @@ fn generate_ui_fallback_tile(name: &str) -> RgbaImage {
 
     img
 }
+*/
