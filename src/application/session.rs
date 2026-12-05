@@ -54,6 +54,18 @@ impl WorldSession {
         }
     }
 
+    /// Reinicia completamente a sessão com uma nova seed e novas posições iniciais.
+    pub fn reset(
+        &mut self,
+        seed: u64,
+        spawn_pos: Vec3,
+        pig_pos: Vec3,
+        sheep_pos: Vec3,
+        zombie_pos: Vec3,
+    ) {
+        *self = Self::new(seed, spawn_pos, pig_pos, sheep_pos, zombie_pos);
+    }
+
     /// Reinicia o jogador no ponto de spawn e limpa drops e eventos pendentes.
     pub fn respawn(&mut self) {
         self.player.respawn(self.spawn_pos, &mut self.inventory);
