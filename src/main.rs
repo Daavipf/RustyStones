@@ -8,7 +8,8 @@ use glam::{Mat4, Vec3};
 use glfw::{Action, Context, CursorMode, Key, MouseButton, WindowEvent, WindowHint};
 use glow::HasContext;
 
-use application::game_state::{GameState, WorldLaunchConfig};
+use application::game_state::GameState;
+use application::launch_config::WorldLaunchConfig;
 use application::mesher::build_chunk_mesh;
 use application::world_service::WorldService;
 use domain::block::BlockId;

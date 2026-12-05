@@ -4,7 +4,8 @@ use std::path::Path;
 use glam::{IVec3, Mat4, Quat, Vec3};
 use glow::HasContext;
 
-use crate::application::game_state::{GameState, WorldLaunchConfig};
+use crate::application::game_state::GameState;
+use crate::application::launch_config::WorldLaunchConfig;
 use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;

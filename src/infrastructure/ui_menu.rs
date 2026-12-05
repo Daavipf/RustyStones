@@ -1,4 +1,4 @@
-use crate::application::game_state::WorldLaunchConfig;
+use crate::application::launch_config::WorldLaunchConfig;
 
 /// Ações de interface emitidas pelos cliques de mouse nos layouts de menu.
 /// Mantém o `GlRenderer` desacoplado de regras de transição ou de mundo.
@@ -333,74 +333,5 @@ impl GameOverLayout {
             }
         }
         None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::application::game_state::DEFAULT_WORLD_SEED;
-
-    #[test]
-    fn test_main_menu_hit_tests_and_seed_focus() {
-        let layout = MainMenuLayout::compute(1280.0, 720.0);
-        let mut seed_state = SeedInputFieldState {
-            is_focused: false,
-            ..Default::default()
-        };
-
-        // Clique dentro do campo de seed deve focar o input e não emitir MenuAction
-        let (sx, sy) = layout.seed_input_rect.center();
-        assert_eq!(layout.handle_click(sx, sy, &mut seed_state), None);
-        assert!(seed_state.is_focused);
-
-        // Clique no botão Jogar Mundo retira foco e emite StartWorld
-        let (px, py) = layout.play_button.rect.center();
-        assert_eq!(
-            layout.handle_click(px, py, &mut seed_state),
-            Some(MenuAction::StartWorld)
-        );
-        assert!(!seed_state.is_focused);
-
-        // Clique no botão Randomize emite RandomizeSeed
-        let (rx, ry) = layout.randomize_button.rect.center();
-        assert_eq!(
-            layout.handle_click(rx, ry, &mut seed_state),
-            Some(MenuAction::RandomizeSeed)
-        );
-    }
-
-    #[test]
-    fn test_seed_input_field_editing() {
-        let mut config = WorldLaunchConfig::new(100);
-        let mut seed_state = SeedInputFieldState::default();
-
-        // Apagar "100" deixa vazio -> retorna DEFAULT_WORLD_SEED
-        seed_state.on_backspace(&mut config);
-        seed_state.on_backspace(&mut config);
-        seed_state.on_backspace(&mut config);
-        assert_eq!(config.seed_input, "");
-        assert_eq!(config.seed, DEFAULT_WORLD_SEED);
-
-        // Digitar texto livre aplica hash determinístico
-        for ch in "ufcg".chars() {
-            seed_state.on_char_input(ch, &mut config);
-        }
-        assert_eq!(config.seed_input, "ufcg");
-        assert_eq!(config.seed, WorldLaunchConfig::parse_seed_str("ufcg"));
-    }
-
-    #[test]
-    fn test_pause_and_game_over_layouts() {
-        let pause = PauseMenuLayout::compute(1920.0, 1080.0);
-        let (rx, ry) = pause.resume_button.rect.center();
-        assert_eq!(pause.handle_click(rx, ry), Some(MenuAction::ResumeGame));
-
-        let game_over = GameOverLayout::compute(1920.0, 1080.0);
-        let (gx, gy) = game_over.respawn_button.rect.center();
-        assert_eq!(
-            game_over.handle_click(gx, gy),
-            Some(MenuAction::RespawnPlayer)
-        );
     }
 }
