@@ -1,5 +1,6 @@
 use super::health::DamageSource;
 use super::inventory::FoodType;
+use super::world_time::DayPeriod;
 
 #[derive(Debug, Clone, Copy)]
 pub enum GameEvent {
@@ -18,6 +19,17 @@ pub enum GameEvent {
     },
     PlayerDied {
         source: DamageSource,
+    },
+    DayPeriodChanged {
+        previous: DayPeriod,
+        current: DayPeriod,
+        day_count: u64,
+    },
+    DayStarted {
+        day_count: u64,
+    },
+    NightStarted {
+        day_count: u64,
     },
 }
 

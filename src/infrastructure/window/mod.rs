@@ -165,12 +165,17 @@ impl AppRuntime {
         let elapsed = now.duration_since(self.fps_timer).as_secs_f32();
         if elapsed >= 0.5 {
             let fps = self.frame_count as f32 / elapsed;
+            let wt = &self.session.world_time;
             self.hud_text = format!(
-                "FPS: {:.0} | XYZ: {:.1}, {:.1}, {:.1}",
+                "FPS: {:.0} | XYZ: {:.1}, {:.1}, {:.1} | Dia {} ({} - {}) | Luz: {}/15",
                 fps,
                 self.session.player.position.x,
                 self.session.player.position.y,
-                self.session.player.position.z
+                self.session.player.position.z,
+                wt.day_count(),
+                wt.formatted_clock(),
+                wt.period().as_str(),
+                wt.sky_light_level(),
             );
             self.frame_count = 0;
             self.fps_timer = now;
@@ -238,6 +243,12 @@ impl AppRuntime {
         }
 
         self.damage_flash = (self.damage_flash - dt * 2.5).max(0.0);
+
+        if self.game_state == GameState::Playing {
+            self.session
+                .world_time
+                .update(dt, &mut self.session.game_events);
+        }
 
         let (_, unloaded) = self.world.update_around(self.session.player.position);
         unsafe {
