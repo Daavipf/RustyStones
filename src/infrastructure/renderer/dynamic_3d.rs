@@ -8,7 +8,7 @@ use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider, UvRect};
 use crate::infrastructure::texture_loader::TextureAtlas;
 
-use super::GlRenderer;
+use super::{AtmosphereParams, GlRenderer};
 
 /// Cubo unitário canônico (`[-0.5, 0.5]^3`) compartilhado por drops e modelos de mobs.
 /// `face_kind`: `0 = Top`, `1 = Bottom`, `2 = Side`.
@@ -72,25 +72,36 @@ pub fn push_textured_cube(
 
 pub(super) unsafe fn flush_dynamic_3d_batch(
     gl: &glow::Context,
-    program: glow::Program,
-    vao: glow::VertexArray,
-    vbo: glow::Buffer,
-    u_mvp_loc: Option<&glow::UniformLocation>,
+    renderer: &GlRenderer,
     mvp: Mat4,
+    atmosphere: AtmosphereParams,
     verts: &[Vertex],
 ) {
     if verts.is_empty() {
         return;
     }
-    gl.use_program(Some(program));
-    gl.bind_vertex_array(Some(vao));
-    gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+    gl.use_program(Some(renderer.program));
+    gl.bind_vertex_array(Some(renderer.drop_vao));
+    gl.bind_buffer(glow::ARRAY_BUFFER, Some(renderer.drop_vbo));
     let bytes = std::slice::from_raw_parts(
         verts.as_ptr() as *const u8,
         verts.len() * std::mem::size_of::<Vertex>(),
     );
     gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
-    gl.uniform_matrix_4_f32_slice(u_mvp_loc, false, &mvp.to_cols_array());
+    gl.uniform_matrix_4_f32_slice(renderer.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
+    gl.uniform_1_f32(renderer.u_daylight_loc.as_ref(), atmosphere.daylight);
+    gl.uniform_3_f32(
+        renderer.u_sky_color_loc.as_ref(),
+        atmosphere.sky_color.x,
+        atmosphere.sky_color.y,
+        atmosphere.sky_color.z,
+    );
+    gl.uniform_3_f32(
+        renderer.u_fog_color_loc.as_ref(),
+        atmosphere.fog_color.x,
+        atmosphere.fog_color.y,
+        atmosphere.fog_color.z,
+    );
     gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
 }
 
@@ -140,20 +151,15 @@ impl GlRenderer {
         mvp: Mat4,
         drops: &[DroppedItem],
         world: &impl WorldAccess,
+        atmosphere: AtmosphereParams,
     ) {
         if drops.is_empty() {
             return;
         }
-        self.dynamic_3d_scratch.clear();
-        build_drop_vertices(&mut self.dynamic_3d_scratch, &self.atlas, drops, world);
-        flush_dynamic_3d_batch(
-            gl,
-            self.program,
-            self.drop_vao,
-            self.drop_vbo,
-            self.u_mvp_loc.as_ref(),
-            mvp,
-            &self.dynamic_3d_scratch,
-        );
+        let mut scratch = std::mem::take(&mut self.dynamic_3d_scratch);
+        scratch.clear();
+        build_drop_vertices(&mut scratch, &self.atlas, drops, world);
+        flush_dynamic_3d_batch(gl, self, mvp, atmosphere, &scratch);
+        self.dynamic_3d_scratch = scratch;
     }
 }

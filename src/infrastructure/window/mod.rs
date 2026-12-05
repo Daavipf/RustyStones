@@ -17,7 +17,9 @@ use crate::domain::ports::WorldAccess;
 use crate::domain::raycast::raycast_target;
 use crate::domain::raycast::RaycastHit;
 use crate::infrastructure::procedural_generator::ProceduralWorldGenerator;
-use crate::infrastructure::renderer::{DebugOverlayInfo, GlRenderer, UiRenderContext};
+use crate::infrastructure::renderer::{
+    AtmosphereParams, DebugOverlayInfo, GlRenderer, UiRenderContext,
+};
 use crate::infrastructure::ui_menu::{MenuAction, SeedInputFieldState};
 
 use input_handler::{process_window_event, sample_continuous_input, WindowInputContext};
@@ -462,6 +464,13 @@ impl AppRuntime {
             None
         };
 
+        let wt = &self.session.world_time;
+        let atmosphere = AtmosphereParams {
+            daylight: wt.sun_intensity(),
+            sky_color: wt.sky_color(),
+            fog_color: wt.fog_color(),
+        };
+
         let ui_context = UiRenderContext {
             game_state: self.game_state,
             inventory: &self.session.inventory,
@@ -486,6 +495,7 @@ impl AppRuntime {
                 &self.session.drop_world.drops,
                 &self.session.entity_world.entities,
                 &self.world,
+                atmosphere,
                 &ui_context,
             );
         }

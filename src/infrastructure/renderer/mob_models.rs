@@ -8,7 +8,7 @@ use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
 use crate::infrastructure::texture_loader::TextureAtlas;
 
 use super::dynamic_3d::{flush_dynamic_3d_batch, push_textured_cube, sample_normalized_sky_light};
-use super::GlRenderer;
+use super::{AtmosphereParams, GlRenderer};
 
 /// Definição declarativa de uma parte articulada de mob.
 /// `swing_sign`: `0.0` = rígida, `1.0` = `+swing`, `-1.0` = `-swing`.
@@ -190,20 +190,15 @@ impl GlRenderer {
         mvp: Mat4,
         entities: &[Entity],
         world: &impl WorldAccess,
+        atmosphere: AtmosphereParams,
     ) {
         if entities.is_empty() {
             return;
         }
-        self.dynamic_3d_scratch.clear();
-        build_entity_vertices(&mut self.dynamic_3d_scratch, &self.atlas, entities, world);
-        flush_dynamic_3d_batch(
-            gl,
-            self.program,
-            self.drop_vao,
-            self.drop_vbo,
-            self.u_mvp_loc.as_ref(),
-            mvp,
-            &self.dynamic_3d_scratch,
-        );
+        let mut scratch = std::mem::take(&mut self.dynamic_3d_scratch);
+        scratch.clear();
+        build_entity_vertices(&mut scratch, &self.atlas, entities, world);
+        flush_dynamic_3d_batch(gl, self, mvp, atmosphere, &scratch);
+        self.dynamic_3d_scratch = scratch;
     }
 }
