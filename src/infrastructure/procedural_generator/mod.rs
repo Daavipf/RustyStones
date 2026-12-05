@@ -85,6 +85,11 @@ impl ProceduralWorldGenerator {
             .noise3d(wx as f32 * 0.065, wy as f32 * 0.085, wz as f32 * 0.065);
         n > 0.44
     }
+
+    #[inline]
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
 }
 
 impl TerrainGenerator for ProceduralWorldGenerator {

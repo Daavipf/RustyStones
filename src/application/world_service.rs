@@ -46,6 +46,11 @@ impl<G: TerrainGenerator> WorldService<G> {
         &self.generator
     }
 
+    #[inline]
+    pub fn loaded_chunk_count(&self) -> usize {
+        self.chunks.len()
+    }
+
     pub fn world_to_chunk_coord(pos: Vec3) -> ChunkCoord {
         ChunkCoord {
             x: (pos.x / CHUNK_WIDTH as f32).floor() as i32,
@@ -65,7 +70,23 @@ impl<G: TerrainGenerator> WorldService<G> {
     }
 
     #[inline]
-    fn set_sky_light_raw(&mut self, wx: i32, wy: i32, wz: i32, level: u8) -> bool {
+    fn push_unique_coord(list: &mut Vec<ChunkCoord>, coord: ChunkCoord) {
+        if !list.contains(&coord) {
+            list.push(coord);
+        }
+    }
+
+    /// Atualiza o skylight de um voxel sem disparar `mark_neighbors_dirty` repetidamente.
+    /// Registra o chunk afetado em `touched_chunks` para marcação única ao final do passe.
+    #[inline]
+    fn set_sky_light_tracked(
+        &mut self,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        level: u8,
+        touched_chunks: &mut Vec<ChunkCoord>,
+    ) -> bool {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return false;
         }
@@ -73,12 +94,53 @@ impl<G: TerrainGenerator> WorldService<G> {
         if let Some(chunk) = self.chunks.get_mut(&coord) {
             if chunk.get_sky_light(lx, wy as usize, lz) != level {
                 chunk.set_sky_light(lx, wy as usize, lz, level);
-                chunk.dirty = true;
-                self.mark_neighbors_dirty_at(coord, Some((lx, lz)));
+                Self::push_unique_coord(touched_chunks, coord);
+                if lx == 0 {
+                    Self::push_unique_coord(
+                        touched_chunks,
+                        ChunkCoord {
+                            x: coord.x - 1,
+                            z: coord.z,
+                        },
+                    );
+                } else if lx == CHUNK_WIDTH - 1 {
+                    Self::push_unique_coord(
+                        touched_chunks,
+                        ChunkCoord {
+                            x: coord.x + 1,
+                            z: coord.z,
+                        },
+                    );
+                }
+                if lz == 0 {
+                    Self::push_unique_coord(
+                        touched_chunks,
+                        ChunkCoord {
+                            x: coord.x,
+                            z: coord.z - 1,
+                        },
+                    );
+                } else if lz == CHUNK_DEPTH - 1 {
+                    Self::push_unique_coord(
+                        touched_chunks,
+                        ChunkCoord {
+                            x: coord.x,
+                            z: coord.z + 1,
+                        },
+                    );
+                }
                 return true;
             }
         }
         false
+    }
+
+    fn flush_touched_chunks(&mut self, touched_chunks: &[ChunkCoord]) {
+        for coord in touched_chunks {
+            if let Some(chunk) = self.chunks.get_mut(coord) {
+                chunk.dirty = true;
+            }
+        }
     }
 
     fn mark_neighbors_dirty_at(&mut self, coord: ChunkCoord, local: Option<(usize, usize)>) {
@@ -101,73 +163,147 @@ impl<G: TerrainGenerator> WorldService<G> {
         }
     }
 
-    /// Calcula a coluna vertical de luz solar de um chunk recém-gerado e propaga
-    /// lateralmente via BFS (incluindo luz vinda de chunks vizinhos já carregados).
-    fn initialize_chunk_skylight(&mut self, coord: ChunkCoord) {
+    /// Preenche a coluna vertical de skylight de um chunk e coleta apenas os pontos
+    /// com gradiente horizontal/vertical para o BFS, evitando enfileirar o céu aberto inteiro.
+    fn fill_vertical_skylight_and_seed_queue(
+        &mut self,
+        coord: ChunkCoord,
+        light_queue: &mut VecDeque<IVec3>,
+        collect_external_borders: bool,
+    ) {
         let base_wx = coord.x * CHUNK_WIDTH as i32;
         let base_wz = coord.z * CHUNK_DEPTH as i32;
-        let mut light_queue = VecDeque::with_capacity(CHUNK_WIDTH * CHUNK_DEPTH * 8);
+        let mut column_heights = [[0usize; CHUNK_WIDTH]; CHUNK_DEPTH];
 
+        // 1. Passe vertical descendente direto no chunk
+        if let Some(chunk) = self.chunks.get_mut(&coord) {
+            for lz in 0..CHUNK_DEPTH {
+                for lx in 0..CHUNK_WIDTH {
+                    let mut current_light: u8 = 15;
+                    let mut first_obstructed_y = 0usize;
+
+                    for wy in (0..CHUNK_HEIGHT).rev() {
+                        let opacity = chunk.get(lx, wy, lz).light_opacity();
+                        if opacity >= 15 {
+                            if current_light == 15 {
+                                first_obstructed_y = wy;
+                            }
+                            current_light = 0;
+                        } else if opacity > 0 {
+                            if current_light == 15 {
+                                first_obstructed_y = wy;
+                            }
+                            current_light = current_light.saturating_sub(opacity);
+                        }
+                        chunk.set_sky_light(lx, wy, lz, current_light);
+                    }
+                    column_heights[lz][lx] = first_obstructed_y;
+                }
+            }
+        }
+
+        // 2. Enfileira apenas voxels iluminados adjacentes a regiões mais escuras (cavernas/saliências)
         for lz in 0..CHUNK_DEPTH {
             for lx in 0..CHUNK_WIDTH {
                 let wx = base_wx + lx as i32;
                 let wz = base_wz + lz as i32;
-                let mut current_light: u8 = 15;
+                let top_y = column_heights[lz][lx];
 
-                for wy in (0..CHUNK_HEIGHT as i32).rev() {
-                    let block = self.get_block(wx, wy, wz);
-                    let opacity = block.light_opacity();
-
-                    if opacity >= 15 {
-                        current_light = 0;
-                    } else if opacity > 0 {
-                        current_light = current_light.saturating_sub(opacity);
-                    }
-
-                    if let Some(chunk) = self.chunks.get_mut(&coord) {
-                        chunk.set_sky_light(lx, wy as usize, lz, current_light);
-                    }
-
-                    if current_light > 0 {
-                        light_queue.push_back(IVec3::new(wx, wy, wz));
-                    }
-                }
-
-                // Coleta luz de chunks vizinhos nas 4 bordas do chunk recém-gerado
-                let border_neighbors = [
-                    (lx == 0, IVec3::new(wx - 1, 0, wz)),
-                    (lx == CHUNK_WIDTH - 1, IVec3::new(wx + 1, 0, wz)),
-                    (lz == 0, IVec3::new(wx, 0, wz - 1)),
-                    (lz == CHUNK_DEPTH - 1, IVec3::new(wx, 0, wz + 1)),
-                ];
-
-                for (is_border, n_base) in border_neighbors {
-                    if !is_border {
+                // Verifica abaixo do ponto de obstrução onde existem bolsos escuros
+                for wy in (0..=top_y).rev() {
+                    let light = self.get_sky_light(wx, wy as i32, wz);
+                    if light <= 1 {
                         continue;
                     }
-                    let n_coord = ChunkCoord {
-                        x: n_base.x.div_euclid(CHUNK_WIDTH as i32),
-                        z: n_base.z.div_euclid(CHUNK_DEPTH as i32),
-                    };
-                    if !self.chunks.contains_key(&n_coord) {
-                        continue;
-                    }
-                    for wy in 0..CHUNK_HEIGHT as i32 {
-                        let n_light = self.get_sky_light(n_base.x, wy, n_base.z);
-                        if n_light > 1 {
-                            light_queue.push_back(IVec3::new(n_base.x, wy, n_base.z));
-                        }
+                    let has_darker_neighbor = [
+                        (wx + 1, wy as i32, wz),
+                        (wx - 1, wy as i32, wz),
+                        (wx, wy as i32, wz + 1),
+                        (wx, wy as i32, wz - 1),
+                        (wx, wy as i32 - 1, wz),
+                    ]
+                    .iter()
+                    .any(|&(nx, ny, nz)| {
+                        ny >= 0
+                            && !self.get_block(nx, ny, nz).is_opaque()
+                            && self.get_sky_light(nx, ny, nz) + 1 < light
+                    });
+
+                    if has_darker_neighbor {
+                        light_queue.push_back(IVec3::new(wx, wy as i32, wz));
                     }
                 }
             }
         }
 
-        self.propagate_sky_light_bfs(light_queue);
+        // 3. Coleta luz das 4 bordas externas apenas se solicitado (ex: streaming dinâmico)
+        if collect_external_borders {
+            let borders: [(i32, i32, bool); 4] = [
+                (base_wx - 1, base_wz, true),
+                (base_wx + CHUNK_WIDTH as i32, base_wz, true),
+                (base_wx, base_wz - 1, false),
+                (base_wx, base_wz + CHUNK_DEPTH as i32, false),
+            ];
+
+            for (start_x, start_z, along_z) in borders {
+                let n_coord = ChunkCoord {
+                    x: start_x.div_euclid(CHUNK_WIDTH as i32),
+                    z: start_z.div_euclid(CHUNK_DEPTH as i32),
+                };
+                if !self.chunks.contains_key(&n_coord) {
+                    continue;
+                }
+
+                for i in 0..CHUNK_WIDTH as i32 {
+                    let (nx, nz) = if along_z {
+                        (start_x, start_z + i)
+                    } else {
+                        (start_x + i, start_z)
+                    };
+                    let in_x = if along_z {
+                        if start_x < base_wx {
+                            base_wx
+                        } else {
+                            base_wx + CHUNK_WIDTH as i32 - 1
+                        }
+                    } else {
+                        nx
+                    };
+                    let in_z = if !along_z {
+                        if start_z < base_wz {
+                            base_wz
+                        } else {
+                            base_wz + CHUNK_DEPTH as i32 - 1
+                        }
+                    } else {
+                        nz
+                    };
+
+                    for wy in 0..CHUNK_HEIGHT as i32 {
+                        let ext_light = self.get_sky_light(nx, wy, nz);
+                        if ext_light > 1
+                            && !self.get_block(in_x, wy, in_z).is_opaque()
+                            && self.get_sky_light(in_x, wy, in_z) + 1 < ext_light
+                        {
+                            light_queue.push_back(IVec3::new(nx, wy, nz));
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    /// Espalha luz solar a partir das posições enfileiradas com decaimento `-1` por passo
-    /// (mais a opacidade do bloco destino). Atravessa fronteiras entre chunks carregados.
-    fn propagate_sky_light_bfs(&mut self, mut queue: VecDeque<IVec3>) {
+    fn initialize_chunk_skylight(&mut self, coord: ChunkCoord, mark_neighbors: bool) {
+        let mut queue = VecDeque::with_capacity(256);
+        self.fill_vertical_skylight_and_seed_queue(coord, &mut queue, mark_neighbors);
+        self.propagate_sky_light_bfs(queue, mark_neighbors);
+    }
+
+    /// Espalha luz solar com decaimento `-1` por passo.
+    /// Quando `mark_dirty` é `false`, não suja vizinhos durante pré-carregamento em lote.
+    fn propagate_sky_light_bfs(&mut self, mut queue: VecDeque<IVec3>, mark_dirty: bool) {
+        let mut touched_chunks = Vec::with_capacity(8);
+
         while let Some(pos) = queue.pop_front() {
             let current_light = self.get_sky_light(pos.x, pos.y, pos.z);
             if current_light <= 1 {
@@ -185,13 +321,11 @@ impl<G: TerrainGenerator> WorldService<G> {
                     continue;
                 }
 
-                let target_block = self.get_block(next.x, next.y, next.z);
-                let opacity = target_block.light_opacity();
+                let opacity = self.get_block(next.x, next.y, next.z).light_opacity();
                 if opacity >= 15 {
                     continue;
                 }
 
-                // Luz solar direta descendo sem obstrução mantém nível 15
                 let step_decay = if dir.y == -1 && current_light == 15 && opacity == 0 {
                     0
                 } else {
@@ -199,15 +333,23 @@ impl<G: TerrainGenerator> WorldService<G> {
                 };
 
                 let candidate_light = current_light.saturating_sub(step_decay);
-                let existing_light = self.get_sky_light(next.x, next.y, next.z);
-
-                if candidate_light > existing_light {
-                    self.set_sky_light_raw(next.x, next.y, next.z, candidate_light);
+                if candidate_light > self.get_sky_light(next.x, next.y, next.z) {
+                    self.set_sky_light_tracked(
+                        next.x,
+                        next.y,
+                        next.z,
+                        candidate_light,
+                        &mut touched_chunks,
+                    );
                     if candidate_light > 1 {
                         queue.push_back(next);
                     }
                 }
             }
+        }
+
+        if mark_dirty {
+            self.flush_touched_chunks(&touched_chunks);
         }
     }
 
@@ -218,10 +360,10 @@ impl<G: TerrainGenerator> WorldService<G> {
 
         let mut remove_queue: VecDeque<(IVec3, u8)> = VecDeque::new();
         let mut add_queue: VecDeque<IVec3> = VecDeque::new();
+        let mut touched_chunks = Vec::with_capacity(8);
 
-        // 1. Se o novo bloco bloqueia ou reduz a luz existente, remove a luz antiga em cascata
         if old_light > 0 && new_opacity > 0 {
-            self.set_sky_light_raw(wx, wy, wz, 0);
+            self.set_sky_light_tracked(wx, wy, wz, 0, &mut touched_chunks);
             remove_queue.push_back((IVec3::new(wx, wy, wz), old_light));
         }
 
@@ -241,23 +383,18 @@ impl<G: TerrainGenerator> WorldService<G> {
                     continue;
                 }
 
-                // Remove se a luz do vizinho era derivada deste voxel (menor que prev_level,
-                // ou igual a 15 diretamente abaixo de uma coluna solar bloqueada)
                 let was_fed_by_pos = neighbor_light < prev_level
                     || (dir.y == -1 && prev_level == 15 && neighbor_light == 15);
 
                 if was_fed_by_pos {
-                    self.set_sky_light_raw(next.x, next.y, next.z, 0);
+                    self.set_sky_light_tracked(next.x, next.y, next.z, 0, &mut touched_chunks);
                     remove_queue.push_back((next, neighbor_light));
                 } else {
-                    // Fronteira iluminada por outra fonte: re-enfileira para preencher o vazio
                     add_queue.push_back(next);
                 }
             }
         }
 
-        // 2. Se o bloco passou a permitir passagem de luz (ex: bloco quebrado -> Air/Leaves),
-        // calcula a luz recebida do topo ou dos 6 vizinhos e inicia o BFS de preenchimento.
         if new_opacity < 15 {
             let above_light = if wy + 1 >= CHUNK_HEIGHT as i32 {
                 15
@@ -287,33 +424,38 @@ impl<G: TerrainGenerator> WorldService<G> {
             }
 
             if best_incoming > self.get_sky_light(wx, wy, wz) {
-                self.set_sky_light_raw(wx, wy, wz, best_incoming);
+                self.set_sky_light_tracked(wx, wy, wz, best_incoming, &mut touched_chunks);
                 add_queue.push_back(IVec3::new(wx, wy, wz));
             }
         }
 
-        self.propagate_sky_light_bfs(add_queue);
+        self.flush_touched_chunks(&touched_chunks);
+        self.propagate_sky_light_bfs(add_queue, true);
     }
 
+    /// Gera no máximo 1 chunk novo por frame ao redor do jogador para evitar engasgos.
     pub fn update_around(&mut self, player_pos: Vec3) -> (Vec<ChunkCoord>, Vec<ChunkCoord>) {
         let center = Self::world_to_chunk_coord(player_pos);
         let mut newly_generated = Vec::new();
 
-        'outer: for dz in -self.render_distance..=self.render_distance {
-            for dx in -self.render_distance..=self.render_distance {
-                let coord = ChunkCoord {
-                    x: center.x + dx,
-                    z: center.z + dz,
-                };
-                if !self.chunks.contains_key(&coord) {
-                    let mut chunk = Chunk::new(coord);
-                    self.generator.generate(&mut chunk);
-                    self.chunks.insert(coord, chunk);
-                    self.initialize_chunk_skylight(coord);
-                    newly_generated.push(coord);
-                    self.mark_neighbors_dirty_at(coord, None);
-
-                    if newly_generated.len() >= 2 {
+        // Busca em anéis concêntricos (do mais próximo ao jogador para o mais distante)
+        'outer: for r in 0..=self.render_distance {
+            for dz in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dz.abs() != r {
+                        continue;
+                    }
+                    let coord = ChunkCoord {
+                        x: center.x + dx,
+                        z: center.z + dz,
+                    };
+                    if !self.chunks.contains_key(&coord) {
+                        let mut chunk = Chunk::new(coord);
+                        self.generator.generate(&mut chunk);
+                        self.chunks.insert(coord, chunk);
+                        self.initialize_chunk_skylight(coord, true);
+                        newly_generated.push(coord);
+                        self.mark_neighbors_dirty_at(coord, None);
                         break 'outer;
                     }
                 }
@@ -334,6 +476,7 @@ impl<G: TerrainGenerator> WorldService<G> {
         (newly_generated, unloaded)
     }
 
+    /// Pré-carrega chunks em lote com um único passe BFS global ao final.
     pub fn preload_around(&mut self, player_pos: Vec3, radius: i32) {
         let center = Self::world_to_chunk_coord(player_pos);
         let mut inserted = Vec::new();
@@ -353,27 +496,36 @@ impl<G: TerrainGenerator> WorldService<G> {
             }
         }
 
-        for coord in inserted {
-            self.initialize_chunk_skylight(coord);
+        // Calcula colunas verticais de todos os novos chunks e acumula uma fila BFS única
+        let mut batch_queue = VecDeque::with_capacity(inserted.len() * 128);
+        for &coord in &inserted {
+            self.fill_vertical_skylight_and_seed_queue(coord, &mut batch_queue, false);
         }
+        self.propagate_sky_light_bfs(batch_queue, false);
 
         for chunk in self.chunks.values_mut() {
             chunk.dirty = true;
         }
     }
 
+    /// Retira até `max_chunks` chunks sujos para remeshing amortizado por frame.
+    /// Passe `usize::MAX` durante carregamento inicial/reset para enviar todos de uma vez.
+    pub fn take_dirty_chunks_budget(&mut self, max_chunks: usize) -> Vec<ChunkCoord> {
+        let mut result = Vec::with_capacity(max_chunks.min(16));
+        for (coord, chunk) in self.chunks.iter_mut() {
+            if result.len() >= max_chunks {
+                break;
+            }
+            if chunk.dirty {
+                chunk.dirty = false;
+                result.push(*coord);
+            }
+        }
+        result
+    }
+
     pub fn take_dirty_chunks(&mut self) -> Vec<ChunkCoord> {
-        self.chunks
-            .iter_mut()
-            .filter_map(|(coord, chunk)| {
-                if chunk.dirty {
-                    chunk.dirty = false;
-                    Some(*coord)
-                } else {
-                    None
-                }
-            })
-            .collect()
+        self.take_dirty_chunks_budget(usize::MAX)
     }
 
     pub fn get_chunk(&self, coord: ChunkCoord) -> Option<&Chunk> {

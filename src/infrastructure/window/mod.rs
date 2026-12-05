@@ -21,7 +21,9 @@ use crate::infrastructure::renderer::{DebugOverlayInfo, GlRenderer, UiRenderCont
 use crate::infrastructure::ui_menu::{MenuAction, SeedInputFieldState};
 
 use input_handler::{process_window_event, sample_continuous_input, WindowInputContext};
-use menu_actions::{execute_menu_action, sync_world_meshes_to_gpu, MenuActionContext};
+use menu_actions::{
+    execute_menu_action, sync_world_meshes_budget, sync_world_meshes_to_gpu, MenuActionContext,
+};
 
 /// Estado completo de execução da janela, renderizador e sessão de mundo.
 pub struct AppRuntime {
@@ -107,7 +109,7 @@ impl AppRuntime {
             zombie_pos,
         );
 
-        world.preload_around(session.player.position, 4);
+        world.preload_around(session.player.position, 3);
         unsafe {
             sync_world_meshes_to_gpu(&gl, &mut renderer, &mut world, std::iter::empty());
         }
@@ -356,7 +358,7 @@ impl AppRuntime {
 
         let (_, unloaded) = self.world.update_around(self.session.player.position);
         unsafe {
-            sync_world_meshes_to_gpu(&self.gl, &mut self.renderer, &mut self.world, unloaded);
+            sync_world_meshes_budget(&self.gl, &mut self.renderer, &mut self.world, unloaded, 2);
         }
 
         self.session.player.update(
