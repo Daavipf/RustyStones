@@ -1,4 +1,4 @@
-use super::block::BlockId;
+/*use super::block::BlockId;
 use super::events::EventBus;
 use super::health::{DamageSource, Health};
 use super::inventory::{FoodType, ItemId};
@@ -496,3 +496,4 @@ impl EntityWorld {
         }
     }
 }
+*/
