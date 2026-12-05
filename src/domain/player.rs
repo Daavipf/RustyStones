@@ -389,9 +389,19 @@ impl Player {
         }
     }
 
-    pub fn respawn(&mut self, spawn_pos: Vec3) {
+    /// Restaura o estado completo do jogador ao renascer após o Game Over:
+    /// redefine física, postura, câmera, status de sobrevivência, todos os
+    /// temporizadores internos residuais e esvazia o inventário (perda de itens ao morrer).
+    pub fn respawn(&mut self, spawn_pos: Vec3, inventory: &mut Inventory) {
         self.position = spawn_pos;
         self.velocity = Vec3::ZERO;
+        self.yaw = -90.0_f32.to_radians();
+        self.pitch = 0.0;
+        self.on_ground = false;
+        self.is_sneaking = false;
+        self.is_sprinting = false;
+        self.current_eye_height = STAND_EYE_HEIGHT;
+
         self.fall_distance = 0.0;
         self.health.reset();
         self.hunger = MAX_HUNGER;
@@ -399,6 +409,13 @@ impl Player {
         self.exhaustion = 0.0;
         self.is_eating = false;
         self.eat_timer = 0.0;
+
+        self.regen_timer = 0.0;
+        self.starve_timer = 0.0;
+        self.void_timer = 0.0;
+        self.block_damage_timer = 0.0;
+
+        *inventory = Inventory::new();
     }
 
     fn has_support_at(&self, pos: Vec3, world: &impl WorldAccess) -> bool {

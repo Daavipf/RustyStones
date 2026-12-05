@@ -19,6 +19,27 @@ impl<G: TerrainGenerator> WorldService<G> {
         }
     }
 
+    /// Reinicializa o mundo com um novo gerador (ex: nova seed ao iniciar pelo MainMenu),
+    /// esvaziando todos os chunks carregados na RAM e retornando suas coordenadas para que
+    /// a camada de renderização libere os respectivos VAOs/VBOs/EBOs na GPU via `remove_chunk_mesh`.
+    pub fn reset_with_generator(&mut self, generator: G) -> Vec<ChunkCoord> {
+        let removed_coords: Vec<ChunkCoord> = self.chunks.drain().map(|(coord, _)| coord).collect();
+        self.generator = generator;
+        removed_coords
+    }
+
+    /// Remove todos os chunks carregados sem substituir o gerador atual e retorna
+    /// as coordenadas antigas para limpeza na GPU.
+    pub fn clear_chunks(&mut self) -> Vec<ChunkCoord> {
+        self.chunks.drain().map(|(coord, _)| coord).collect()
+    }
+
+    /// Retorna referência ao gerador de terreno ativo (útil para consultar spawn seguro, etc.).
+    #[inline]
+    pub fn generator(&self) -> &G {
+        &self.generator
+    }
+
     pub fn world_to_chunk_coord(pos: Vec3) -> ChunkCoord {
         ChunkCoord {
             x: (pos.x / CHUNK_WIDTH as f32).floor() as i32,

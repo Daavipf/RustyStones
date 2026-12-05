@@ -4,6 +4,7 @@ use std::path::Path;
 use glam::{IVec3, Mat4, Quat, Vec3};
 use glow::HasContext;
 
+use crate::application::game_state::{GameState, WorldLaunchConfig};
 use crate::application::mesher::{ChunkMesh, Vertex};
 use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
@@ -13,6 +14,9 @@ use crate::domain::item_drop::DroppedItem;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
 use crate::infrastructure::texture_loader::{
     load_bitmap_font, AtlasBuilder, TextureAtlas, UiAtlas,
+};
+use crate::infrastructure::ui_menu::{
+    GameOverLayout, MainMenuLayout, MenuButton, PauseMenuLayout, SeedInputFieldState,
 };
 
 struct GpuMesh {
@@ -28,7 +32,22 @@ struct HudVertex {
     pos: [f32; 2],
     uv: [f32; 2],
     color: [f32; 4],
-    tex_mode: f32, // 0.0 = cor sólida, 1.0 = atlas de blocos, 2.0 = fonte bitmap
+    tex_mode: f32, // 0.0 = cor sólida, 1.0 = atlas de blocos, 2.0 = fonte bitmap, 3.0 = atlas UI
+}
+
+/// Dados consolidados de interface e estado passados para o pipeline 2D do `GlRenderer`.
+pub struct UiRenderContext<'a> {
+    pub game_state: GameState,
+    pub inventory: &'a Inventory,
+    pub inventory_open: bool,
+    pub cursor_pos: (f32, f32),
+    pub hud_debug_text: &'a str,
+    pub health: f32,
+    pub hunger: f32,
+    pub eat_progress: f32,
+    pub damage_flash: f32,
+    pub launch_config: &'a WorldLaunchConfig,
+    pub seed_field_state: &'a SeedInputFieldState,
 }
 
 pub struct InventoryLayout {
@@ -348,7 +367,7 @@ impl GlRenderer {
         gl.bind_vertex_array(None);
         gl.line_width(1.0);
 
-        // 4. Pipeline HUD 2D (Ubershader: Cor + Atlas + Fonte Bitmap)
+        // 4. Pipeline HUD 2D (Ubershader: Cor + Atlas + Fonte Bitmap + UI Atlas)
         let hud_program = gl.create_program()?;
         let hvs = Self::compile_shader(gl, glow::VERTEX_SHADER, HUD_VERTEX_SHADER)?;
         let hfs = Self::compile_shader(gl, glow::FRAGMENT_SHADER, HUD_FRAGMENT_SHADER)?;
@@ -416,6 +435,30 @@ impl GlRenderer {
         Ok(shader)
     }
 
+    /// Calcula a matriz View-Projection panorâmica orbital utilizada no `GameState::MainMenu`,
+    /// fazendo a câmera girar lentamente ao redor do ponto de spawn enquanto exibe o mundo 3D.
+    pub fn panoramic_mvp(
+        spawn_focus: Vec3,
+        orbit_time: f32,
+        aspect_ratio: f32,
+        fov_radians: f32,
+    ) -> Mat4 {
+        let angle = orbit_time * 0.16;
+        let radius = 26.0;
+        let height_offset = 14.0 + (orbit_time * 0.25).sin() * 2.5;
+
+        let eye = Vec3::new(
+            spawn_focus.x + angle.cos() * radius,
+            spawn_focus.y + height_offset,
+            spawn_focus.z + angle.sin() * radius,
+        );
+        let target = spawn_focus + Vec3::new(0.0, 2.0, 0.0);
+
+        let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+        let proj = Mat4::perspective_rh_gl(fov_radians, aspect_ratio.max(0.1), 0.1, 250.0);
+        proj * view
+    }
+
     pub unsafe fn upload_chunk_mesh(
         &mut self,
         gl: &glow::Context,
@@ -455,6 +498,8 @@ impl GlRenderer {
         gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 16);
         gl.enable_vertex_attrib_array(3);
         gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, stride, 24);
+        gl.enable_vertex_attrib_array(4);
+        gl.vertex_attrib_pointer_f32(4, 1, glow::FLOAT, false, stride, 32);
         gl.bind_vertex_array(None);
 
         self.meshes.insert(
@@ -476,25 +521,28 @@ impl GlRenderer {
         }
     }
 
+    /// Libera todos os VAOs, VBOs e EBOs de chunks atualmente alocados na GPU.
+    pub unsafe fn clear_all_chunk_meshes(&mut self, gl: &glow::Context) {
+        for (_, gpu) in self.meshes.drain() {
+            gl.delete_vertex_array(gpu.vao);
+            gl.delete_buffer(gpu.vbo);
+            gl.delete_buffer(gpu.ebo);
+        }
+    }
+
     pub unsafe fn render(
         &self,
         gl: &glow::Context,
         mvp: Mat4,
         selected_block: Option<IVec3>,
         viewport_size: (f32, f32),
-        inventory: &Inventory,
-        inventory_open: bool,
-        cursor_pos: (f32, f32),
         drops: &[DroppedItem],
         entities: &[Entity],
-        hud_debug_text: &str,
-        health: f32,
-        hunger: f32,
-        eat_progress: f32,
-        damage_flash: f32,
+        ui: &UiRenderContext<'_>,
     ) {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
+        // 1. Renderização do Mundo 3D (visível em Playing, MainMenu panorâmico, Paused e GameOver)
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas.texture));
 
@@ -507,10 +555,20 @@ impl GlRenderer {
             gl.draw_elements(glow::TRIANGLES, gpu.index_count, glow::UNSIGNED_INT, 0);
         }
 
-        self.render_drops(gl, mvp, drops);
-        self.render_entities(gl, mvp, entities);
+        // Drops e entidades só aparecem quando há uma sessão de mundo ativa (não no MainMenu)
+        if ui.game_state != GameState::MainMenu {
+            self.render_drops(gl, mvp, drops);
+            self.render_entities(gl, mvp, entities);
+        }
 
-        if let Some(pos) = selected_block {
+        // Wireframe de seleção de bloco oculto quando o estado não for Playing
+        let effective_selected = if ui.game_state.should_render_gameplay_hud() {
+            selected_block
+        } else {
+            None
+        };
+
+        if let Some(pos) = effective_selected {
             let model = Mat4::from_translation(pos.as_vec3());
             let box_mvp = mvp * model;
             gl.use_program(Some(self.line_program));
@@ -523,110 +581,479 @@ impl GlRenderer {
             gl.draw_arrays(glow::LINES, 0, 24);
         }
 
-        self.render_hud(
-            gl,
-            viewport_size.0,
-            viewport_size.1,
-            inventory,
-            inventory_open,
-            cursor_pos,
-            hud_debug_text,
-            health,
-            hunger,
-            eat_progress,
-            damage_flash,
-        );
+        // 2. Pipeline 2D unificado (HUD de gameplay + Telas de Estado/Menus)
+        self.render_2d_overlay(gl, viewport_size.0, viewport_size.1, ui);
         gl.bind_vertex_array(None);
     }
 
-    unsafe fn render_hud(
+    unsafe fn render_2d_overlay(
         &self,
         gl: &glow::Context,
         width: f32,
         height: f32,
-        inventory: &Inventory,
-        inventory_open: bool,
-        cursor_pos: (f32, f32),
-        hud_debug_text: &str,
-        health: f32,
-        hunger: f32,
-        eat_progress: f32,
-        damage_flash: f32,
+        ui: &UiRenderContext<'_>,
     ) {
-        let mut verts: Vec<HudVertex> = Vec::with_capacity(1024);
+        let mut verts: Vec<HudVertex> = Vec::with_capacity(2048);
 
-        let push_quad = |verts: &mut Vec<HudVertex>,
-                         x: f32,
-                         y: f32,
-                         w: f32,
-                         h: f32,
-                         uv: [f32; 4],
-                         color: [f32; 4],
-                         tex_mode: f32| {
-            let tl = HudVertex {
-                pos: [x, y],
-                uv: [uv[0], uv[1]],
-                color,
-                tex_mode,
-            };
-            let tr = HudVertex {
-                pos: [x + w, y],
-                uv: [uv[2], uv[1]],
-                color,
-                tex_mode,
-            };
-            let br = HudVertex {
-                pos: [x + w, y + h],
-                uv: [uv[2], uv[3]],
-                color,
-                tex_mode,
-            };
-            let bl = HudVertex {
-                pos: [x, y + h],
-                uv: [uv[0], uv[3]],
-                color,
-                tex_mode,
-            };
-            verts.extend_from_slice(&[tl, bl, br, br, tr, tl]);
-        };
-
-        let draw_text = |verts: &mut Vec<HudVertex>,
-                         text: &str,
-                         mut x: f32,
-                         y: f32,
-                         scale: f32,
-                         color: [f32; 4]| {
-            let advance = 8.0 * scale;
-            for byte in text.bytes() {
-                if (32..127).contains(&byte) {
-                    let gx = (byte % 16) as f32 / 16.0;
-                    let gy = (byte / 16) as f32 / 8.0;
-                    let gw = 1.0 / 16.0;
-                    let gh = 1.0 / 8.0;
-                    push_quad(
-                        verts,
-                        x + scale,
-                        y + scale,
-                        advance,
-                        advance,
-                        [gx, gy, gx + gw, gy + gh],
-                        [0.0, 0.0, 0.0, color[3] * 0.75],
-                        2.0,
-                    );
-                    push_quad(
-                        verts,
-                        x,
-                        y,
-                        advance,
-                        advance,
-                        [gx, gy, gx + gw, gy + gh],
-                        color,
-                        2.0,
-                    );
-                }
-                x += advance;
+        match ui.game_state {
+            GameState::Playing => {
+                self.build_gameplay_hud_vertices(&mut verts, width, height, ui);
             }
+            GameState::MainMenu => {
+                self.build_main_menu_vertices(&mut verts, width, height, ui);
+            }
+            GameState::Paused => {
+                // Desenha a HUD base congelada ao fundo e aplica a tela de Pausa por cima
+                self.build_gameplay_hud_vertices(&mut verts, width, height, ui);
+                self.build_pause_menu_vertices(&mut verts, width, height, ui.cursor_pos);
+            }
+            GameState::GameOver => {
+                self.build_game_over_vertices(&mut verts, width, height, ui.cursor_pos);
+            }
+        }
+
+        if verts.is_empty() {
+            return;
+        }
+
+        gl.disable(glow::DEPTH_TEST);
+        gl.disable(glow::CULL_FACE);
+        gl.enable(glow::BLEND);
+        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas.texture));
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.font_texture));
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(self.ui_atlas.texture));
+
+        let ortho = Mat4::orthographic_rh_gl(0.0, width, height, 0.0, -1.0, 1.0);
+        gl.use_program(Some(self.hud_program));
+        gl.uniform_matrix_4_f32_slice(self.hud_u_ortho_loc.as_ref(), false, &ortho.to_cols_array());
+        gl.uniform_1_i32(self.hud_u_atlas_loc.as_ref(), 0);
+        gl.uniform_1_i32(self.hud_u_font_loc.as_ref(), 1);
+        gl.uniform_1_i32(self.hud_u_ui_loc.as_ref(), 2);
+
+        gl.bind_vertex_array(Some(self.hud_vao));
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.hud_vbo));
+        let bytes = std::slice::from_raw_parts(
+            verts.as_ptr() as *const u8,
+            verts.len() * std::mem::size_of::<HudVertex>(),
+        );
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+        gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
+
+        gl.active_texture(glow::TEXTURE0);
+        gl.disable(glow::BLEND);
+        gl.enable(glow::CULL_FACE);
+        gl.enable(glow::DEPTH_TEST);
+    }
+
+    #[inline]
+    fn push_quad(
+        verts: &mut Vec<HudVertex>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        uv: [f32; 4],
+        color: [f32; 4],
+        tex_mode: f32,
+    ) {
+        let tl = HudVertex {
+            pos: [x, y],
+            uv: [uv[0], uv[1]],
+            color,
+            tex_mode,
         };
+        let tr = HudVertex {
+            pos: [x + w, y],
+            uv: [uv[2], uv[1]],
+            color,
+            tex_mode,
+        };
+        let br = HudVertex {
+            pos: [x + w, y + h],
+            uv: [uv[2], uv[3]],
+            color,
+            tex_mode,
+        };
+        let bl = HudVertex {
+            pos: [x, y + h],
+            uv: [uv[0], uv[3]],
+            color,
+            tex_mode,
+        };
+        verts.extend_from_slice(&[tl, bl, br, br, tr, tl]);
+    }
+
+    fn draw_text(
+        verts: &mut Vec<HudVertex>,
+        text: &str,
+        mut x: f32,
+        y: f32,
+        scale: f32,
+        color: [f32; 4],
+    ) {
+        let advance = 8.0 * scale;
+        for byte in text.bytes() {
+            if (32..127).contains(&byte) {
+                let gx = (byte % 16) as f32 / 16.0;
+                let gy = (byte / 16) as f32 / 8.0;
+                let gw = 1.0 / 16.0;
+                let gh = 1.0 / 8.0;
+                Self::push_quad(
+                    verts,
+                    x + scale,
+                    y + scale,
+                    advance,
+                    advance,
+                    [gx, gy, gx + gw, gy + gh],
+                    [0.0, 0.0, 0.0, color[3] * 0.75],
+                    2.0,
+                );
+                Self::push_quad(
+                    verts,
+                    x,
+                    y,
+                    advance,
+                    advance,
+                    [gx, gy, gx + gw, gy + gh],
+                    color,
+                    2.0,
+                );
+            }
+            x += advance;
+        }
+    }
+
+    fn draw_centered_text(
+        verts: &mut Vec<HudVertex>,
+        text: &str,
+        center_x: f32,
+        y: f32,
+        scale: f32,
+        color: [f32; 4],
+    ) {
+        let text_w = text.len() as f32 * 8.0 * scale;
+        Self::draw_text(
+            verts,
+            text,
+            (center_x - text_w * 0.5).floor(),
+            y.floor(),
+            scale,
+            color,
+        );
+    }
+
+    fn draw_menu_button(
+        verts: &mut Vec<HudVertex>,
+        button: &MenuButton,
+        cursor_pos: (f32, f32),
+        accent_hover: [f32; 4],
+    ) {
+        let hovered = button.contains(cursor_pos.0, cursor_pos.1);
+        let r = button.rect;
+
+        // Borda externa
+        let border_color = if hovered {
+            [0.95, 0.95, 0.98, 1.0]
+        } else {
+            [0.45, 0.46, 0.52, 0.92]
+        };
+        Self::push_quad(
+            verts,
+            r.x - 2.0,
+            r.y - 2.0,
+            r.w + 4.0,
+            r.h + 4.0,
+            [0.0; 4],
+            border_color,
+            0.0,
+        );
+
+        // Fundo do botão (tex_mode = 0.0)
+        let fill_color = if hovered {
+            accent_hover
+        } else {
+            [0.16, 0.17, 0.21, 0.92]
+        };
+        Self::push_quad(verts, r.x, r.y, r.w, r.h, [0.0; 4], fill_color, 0.0);
+
+        // Faixa sutil de brilho superior estilo Minecraft UI
+        Self::push_quad(
+            verts,
+            r.x,
+            r.y,
+            r.w,
+            3.0,
+            [0.0; 4],
+            [1.0, 1.0, 1.0, if hovered { 0.25 } else { 0.10 }],
+            0.0,
+        );
+
+        // Texto centralizado no botão (tex_mode = 2.0)
+        let scale = 2.0;
+        let text_h = 8.0 * scale;
+        let (cx, cy) = r.center();
+        let text_color = if hovered {
+            [1.0, 0.98, 0.72, 1.0]
+        } else {
+            [0.95, 0.95, 0.97, 1.0]
+        };
+        Self::draw_centered_text(
+            verts,
+            button.label,
+            cx,
+            cy - text_h * 0.5,
+            scale,
+            text_color,
+        );
+    }
+
+    fn build_main_menu_vertices(
+        &self,
+        verts: &mut Vec<HudVertex>,
+        width: f32,
+        height: f32,
+        ui: &UiRenderContext<'_>,
+    ) {
+        // Vinheta sutil sobre o mundo panorâmico para legibilidade dos controles
+        Self::push_quad(
+            verts,
+            0.0,
+            0.0,
+            width,
+            height,
+            [0.0; 4],
+            [0.04, 0.06, 0.10, 0.36],
+            0.0,
+        );
+
+        let layout = MainMenuLayout::compute(width, height);
+
+        // Título do jogo e subtítulo
+        Self::draw_centered_text(
+            verts,
+            "RUSTCRAFT VOXEL",
+            layout.title_pos.0,
+            layout.title_pos.1,
+            3.6,
+            [0.96, 0.97, 1.0, 1.0],
+        );
+        Self::draw_centered_text(
+            verts,
+            "MOTOR VOXEL PROCEDURAL EM RUST & OPENGL",
+            layout.subtitle_pos.0,
+            layout.subtitle_pos.1,
+            1.6,
+            [0.78, 0.86, 0.95, 0.95],
+        );
+
+        // Rótulo da Seed
+        Self::draw_text(
+            verts,
+            "SEED DO MUNDO (OPCIONAL):",
+            layout.seed_label_pos.0,
+            layout.seed_label_pos.1,
+            1.6,
+            [0.92, 0.93, 0.96, 0.95],
+        );
+
+        // Caixa de texto da Seed com destaque de foco e cursor piscante
+        let sr = layout.seed_input_rect;
+        let input_hovered = sr.contains(ui.cursor_pos.0, ui.cursor_pos.1);
+        let focus_border = if ui.seed_field_state.is_focused {
+            [0.36, 0.78, 0.44, 1.0]
+        } else if input_hovered {
+            [0.75, 0.78, 0.85, 0.95]
+        } else {
+            [0.42, 0.44, 0.50, 0.90]
+        };
+
+        Self::push_quad(
+            verts,
+            sr.x - 2.0,
+            sr.y - 2.0,
+            sr.w + 4.0,
+            sr.h + 4.0,
+            [0.0; 4],
+            focus_border,
+            0.0,
+        );
+        Self::push_quad(
+            verts,
+            sr.x,
+            sr.y,
+            sr.w,
+            sr.h,
+            [0.0; 4],
+            [0.09, 0.10, 0.13, 0.94],
+            0.0,
+        );
+
+        let display_seed = ui.seed_field_state.display_text(ui.launch_config);
+        let text_scale = 2.0;
+        let text_y = sr.y + (sr.h - 8.0 * text_scale) * 0.5;
+        if display_seed.is_empty() {
+            Self::draw_text(
+                verts,
+                "Seed padrao (42)...",
+                sr.x + 12.0,
+                text_y,
+                text_scale,
+                [0.52, 0.55, 0.62, 0.85],
+            );
+        } else {
+            Self::draw_text(
+                verts,
+                &display_seed,
+                sr.x + 12.0,
+                text_y,
+                text_scale,
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+
+        // Dica mostrando a seed numérica efetiva resolvida
+        let resolved_hint = format!("SEED EFETIVA: {}", ui.launch_config.seed);
+        Self::draw_text(
+            verts,
+            &resolved_hint,
+            layout.seed_hint_pos.0,
+            layout.seed_hint_pos.1,
+            1.4,
+            [0.75, 0.80, 0.88, 0.88],
+        );
+
+        // Botões interativos do MainMenu
+        Self::draw_menu_button(
+            verts,
+            &layout.randomize_button,
+            ui.cursor_pos,
+            [0.26, 0.36, 0.52, 0.96],
+        );
+        Self::draw_menu_button(
+            verts,
+            &layout.play_button,
+            ui.cursor_pos,
+            [0.22, 0.52, 0.28, 0.96],
+        );
+        Self::draw_menu_button(
+            verts,
+            &layout.exit_button,
+            ui.cursor_pos,
+            [0.52, 0.22, 0.22, 0.96],
+        );
+    }
+
+    fn build_pause_menu_vertices(
+        &self,
+        verts: &mut Vec<HudVertex>,
+        width: f32,
+        height: f32,
+        cursor_pos: (f32, f32),
+    ) {
+        // Overlay escuro translúcido (alpha = 0.55) sobre o frame congelado do jogo
+        Self::push_quad(
+            verts,
+            0.0,
+            0.0,
+            width,
+            height,
+            [0.0; 4],
+            [0.0, 0.0, 0.0, 0.55],
+            0.0,
+        );
+
+        let layout = PauseMenuLayout::compute(width, height);
+
+        Self::draw_centered_text(
+            verts,
+            "JOGO PAUSADO",
+            layout.title_pos.0,
+            layout.title_pos.1,
+            3.2,
+            [1.0, 1.0, 1.0, 1.0],
+        );
+
+        Self::draw_menu_button(
+            verts,
+            &layout.resume_button,
+            cursor_pos,
+            [0.22, 0.50, 0.28, 0.96],
+        );
+        Self::draw_menu_button(
+            verts,
+            &layout.quit_to_menu_button,
+            cursor_pos,
+            [0.46, 0.26, 0.22, 0.96],
+        );
+    }
+
+    fn build_game_over_vertices(
+        &self,
+        verts: &mut Vec<HudVertex>,
+        width: f32,
+        height: f32,
+        cursor_pos: (f32, f32),
+    ) {
+        // Overlay vermelho translúcido ([0.45, 0.02, 0.02, 0.55])
+        Self::push_quad(
+            verts,
+            0.0,
+            0.0,
+            width,
+            height,
+            [0.0; 4],
+            [0.45, 0.02, 0.02, 0.55],
+            0.0,
+        );
+
+        let layout = GameOverLayout::compute(width, height);
+
+        Self::draw_centered_text(
+            verts,
+            "VOCE MORREU!",
+            layout.title_pos.0,
+            layout.title_pos.1,
+            3.6,
+            [1.0, 0.88, 0.88, 1.0],
+        );
+        Self::draw_centered_text(
+            verts,
+            "SEUS ITENS FORAM PERDIDOS NA QUEDA",
+            layout.subtitle_pos.0,
+            layout.subtitle_pos.1,
+            1.6,
+            [0.95, 0.72, 0.72, 0.95],
+        );
+
+        Self::draw_menu_button(
+            verts,
+            &layout.respawn_button,
+            cursor_pos,
+            [0.24, 0.52, 0.30, 0.96],
+        );
+        Self::draw_menu_button(
+            verts,
+            &layout.main_menu_button,
+            cursor_pos,
+            [0.36, 0.36, 0.42, 0.96],
+        );
+    }
+
+    fn build_gameplay_hud_vertices(
+        &self,
+        verts: &mut Vec<HudVertex>,
+        width: f32,
+        height: f32,
+        ui: &UiRenderContext<'_>,
+    ) {
+        let inventory = ui.inventory;
+        let inventory_open = ui.inventory_open;
+        let cursor_pos = ui.cursor_pos;
 
         // Helper para desenhar ícone + contador numérico de um ItemStack dentro de um slot
         let draw_stack_in_slot =
@@ -636,7 +1063,7 @@ impl GlRenderer {
                 if let Some(block) = stack.item.as_block() {
                     if block != BlockId::Air {
                         let uv = self.atlas.get_uv(block, BlockFace::South);
-                        push_quad(
+                        Self::push_quad(
                             verts,
                             sx + pad,
                             sy + pad,
@@ -653,7 +1080,7 @@ impl GlRenderer {
                         FoodType::CookedBeef => "cooked_beef",
                     };
                     let uv = self.ui_atlas.get(tile);
-                    push_quad(
+                    Self::push_quad(
                         verts,
                         sx + pad,
                         sy + pad,
@@ -669,7 +1096,7 @@ impl GlRenderer {
                     let count_str = format!("{}", stack.count);
                     let scale = 1.6;
                     let text_w = count_str.len() as f32 * 8.0 * scale;
-                    draw_text(
+                    Self::draw_text(
                         verts,
                         &count_str,
                         sx + size - text_w - 3.0,
@@ -681,21 +1108,21 @@ impl GlRenderer {
             };
 
         // 1. Texto HUD superior esquerdo (FPS e Coordenadas)
-        draw_text(
-            &mut verts,
-            hud_debug_text,
+        Self::draw_text(
+            verts,
+            ui.hud_debug_text,
             14.0,
             14.0,
             2.0,
             [1.0, 1.0, 1.0, 0.95],
         );
 
-        // 2. Mira (Crosshair) centralizada (somente quando o inventário estiver fechado)
-        if !inventory_open {
+        // 2. Mira (Crosshair) centralizada (somente em Playing e com inventário fechado)
+        if ui.game_state == GameState::Playing && !inventory_open {
             let cx = (width * 0.5).floor();
             let cy = (height * 0.5).floor();
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 cx - 9.0,
                 cy - 1.0,
                 18.0,
@@ -704,8 +1131,8 @@ impl GlRenderer {
                 [0.95, 0.95, 0.95, 0.85],
                 0.0,
             );
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 cx - 1.0,
                 cy - 9.0,
                 2.0,
@@ -727,8 +1154,8 @@ impl GlRenderer {
         let bar_x = ((width - bar_w) * 0.5).floor();
         let bar_y = (height - bar_h - 18.0).floor();
 
-        push_quad(
-            &mut verts,
+        Self::push_quad(
+            verts,
             bar_x,
             bar_y,
             bar_w,
@@ -743,8 +1170,8 @@ impl GlRenderer {
             let sy = bar_y + padding;
 
             if i == inventory.selected_hotbar {
-                push_quad(
-                    &mut verts,
+                Self::push_quad(
+                    verts,
                     sx - 3.0,
                     sy - 3.0,
                     slot_size + 6.0,
@@ -755,8 +1182,8 @@ impl GlRenderer {
                 );
             }
 
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 sx,
                 sy,
                 slot_size,
@@ -767,12 +1194,12 @@ impl GlRenderer {
             );
 
             if let Some(stack) = *slot_opt {
-                draw_stack_in_slot(&mut verts, sx, sy, slot_size, stack);
+                draw_stack_in_slot(verts, sx, sy, slot_size, stack);
             }
 
             let slot_num = format!("{}", i + 1);
-            draw_text(
-                &mut verts,
+            Self::draw_text(
+                verts,
                 &slot_num,
                 sx + 4.0,
                 sy + 3.0,
@@ -786,8 +1213,8 @@ impl GlRenderer {
             if let Some(active_stack) = inventory.selected_stack() {
                 let label = active_stack.item.name();
                 let label_w = label.len() as f32 * 16.0;
-                draw_text(
-                    &mut verts,
+                Self::draw_text(
+                    verts,
                     label,
                     ((width - label_w) * 0.5).floor(),
                     bar_y - 24.0,
@@ -801,8 +1228,8 @@ impl GlRenderer {
         let icon_sz = 18.0;
         let icon_step = 19.0;
         let bars_y = bar_y - 46.0;
-        let hp_int = health.ceil() as i32;
-        let hunger_int = hunger.ceil() as i32;
+        let hp_int = ui.health.ceil() as i32;
+        let hunger_int = ui.hunger.ceil() as i32;
 
         // 10 Corações alinhados à esquerda da hotbar
         for i in 0..10 {
@@ -816,8 +1243,8 @@ impl GlRenderer {
                 "heart_empty"
             };
             let uv = self.ui_atlas.get(tex_name);
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 hx,
                 bars_y,
                 icon_sz,
@@ -840,8 +1267,8 @@ impl GlRenderer {
                 "hunger_empty"
             };
             let uv = self.ui_atlas.get(tex_name);
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 fx,
                 bars_y,
                 icon_sz,
@@ -853,13 +1280,13 @@ impl GlRenderer {
         }
 
         // Barra de progresso ao comer (1.2s)
-        if eat_progress > 0.0 {
+        if ui.eat_progress > 0.0 {
             let pb_w = 140.0;
             let pb_h = 8.0;
             let pb_x = ((width - pb_w) * 0.5).floor();
             let pb_y = (height * 0.5 + 24.0).floor();
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 pb_x,
                 pb_y,
                 pb_w,
@@ -868,11 +1295,11 @@ impl GlRenderer {
                 [0.1, 0.1, 0.1, 0.8],
                 0.0,
             );
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 pb_x + 1.0,
                 pb_y + 1.0,
-                (pb_w - 2.0) * eat_progress,
+                (pb_w - 2.0) * ui.eat_progress,
                 pb_h - 2.0,
                 [0.0; 4],
                 [0.95, 0.72, 0.2, 0.95],
@@ -881,23 +1308,23 @@ impl GlRenderer {
         }
 
         // Vinheta vermelha breve ao sofrer dano
-        if damage_flash > 0.0 {
-            push_quad(
-                &mut verts,
+        if ui.damage_flash > 0.0 {
+            Self::push_quad(
+                verts,
                 0.0,
                 0.0,
                 width,
                 height,
                 [0.0; 4],
-                [0.85, 0.05, 0.05, (damage_flash * 0.35).min(0.35)],
+                [0.85, 0.05, 0.05, (ui.damage_flash * 0.35).min(0.35)],
                 0.0,
             );
         }
 
-        // 4. Painel Modal do Inventário (tecla E)
-        if inventory_open {
-            push_quad(
-                &mut verts,
+        // 4. Painel Modal do Inventário (tecla E, apenas em Playing)
+        if ui.game_state == GameState::Playing && inventory_open {
+            Self::push_quad(
+                verts,
                 0.0,
                 0.0,
                 width,
@@ -908,8 +1335,8 @@ impl GlRenderer {
             );
 
             let layout = InventoryLayout::compute(width, height);
-            push_quad(
-                &mut verts,
+            Self::push_quad(
+                verts,
                 layout.panel_x,
                 layout.panel_y,
                 layout.panel_w,
@@ -918,8 +1345,8 @@ impl GlRenderer {
                 [0.14, 0.14, 0.17, 0.96],
                 0.0,
             );
-            draw_text(
-                &mut verts,
+            Self::draw_text(
+                verts,
                 "INVENTARIO (E PARA FECHAR)",
                 layout.panel_x + 16.0,
                 layout.panel_y + 10.0,
@@ -936,10 +1363,10 @@ impl GlRenderer {
                 } else {
                     [0.22, 0.22, 0.26, 0.90]
                 };
-                push_quad(&mut verts, sx, sy, sw, sh, [0.0; 4], bg, 0.0);
+                Self::push_quad(verts, sx, sy, sw, sh, [0.0; 4], bg, 0.0);
 
                 if let Some(stack) = inventory.slots[idx] {
-                    draw_stack_in_slot(&mut verts, sx, sy, sw, stack);
+                    draw_stack_in_slot(verts, sx, sy, sw, stack);
                 }
             }
 
@@ -948,8 +1375,8 @@ impl GlRenderer {
                 if let Some(h_idx) = hovered {
                     if let Some(stack) = inventory.slots[h_idx] {
                         let name = stack.item.name();
-                        draw_text(
-                            &mut verts,
+                        Self::draw_text(
+                            verts,
                             name,
                             cursor_pos.0 + 14.0,
                             cursor_pos.1 - 14.0,
@@ -964,7 +1391,7 @@ impl GlRenderer {
             if let Some(cur_stack) = inventory.cursor_stack {
                 let half = layout.slot_size * 0.5;
                 draw_stack_in_slot(
-                    &mut verts,
+                    verts,
                     cursor_pos.0 - half,
                     cursor_pos.1 - half,
                     layout.slot_size,
@@ -972,39 +1399,6 @@ impl GlRenderer {
                 );
             }
         }
-
-        gl.disable(glow::DEPTH_TEST);
-        gl.disable(glow::CULL_FACE);
-        gl.enable(glow::BLEND);
-        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-
-        gl.active_texture(glow::TEXTURE0);
-        gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas.texture));
-        gl.active_texture(glow::TEXTURE1);
-        gl.bind_texture(glow::TEXTURE_2D, Some(self.font_texture));
-
-        let ortho = Mat4::orthographic_rh_gl(0.0, width, height, 0.0, -1.0, 1.0);
-        gl.use_program(Some(self.hud_program));
-        gl.uniform_matrix_4_f32_slice(self.hud_u_ortho_loc.as_ref(), false, &ortho.to_cols_array());
-        gl.uniform_1_i32(self.hud_u_atlas_loc.as_ref(), 0);
-        gl.uniform_1_i32(self.hud_u_font_loc.as_ref(), 1);
-
-        gl.bind_vertex_array(Some(self.hud_vao));
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.hud_vbo));
-        let bytes = std::slice::from_raw_parts(
-            verts.as_ptr() as *const u8,
-            verts.len() * std::mem::size_of::<HudVertex>(),
-        );
-        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
-        gl.active_texture(glow::TEXTURE2);
-        gl.bind_texture(glow::TEXTURE_2D, Some(self.ui_atlas.texture));
-        gl.uniform_1_i32(self.hud_u_ui_loc.as_ref(), 2);
-        gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
-
-        gl.active_texture(glow::TEXTURE0);
-        gl.disable(glow::BLEND);
-        gl.enable(glow::CULL_FACE);
-        gl.enable(glow::DEPTH_TEST);
     }
 
     unsafe fn render_drops(&self, gl: &glow::Context, mvp: Mat4, drops: &[DroppedItem]) {
@@ -1124,7 +1518,7 @@ impl GlRenderer {
                 let p = world_offset + (full_rot * (Vec3::from(corner) * size));
                 verts.push(Vertex {
                     position: p.to_array(),
-                    shade: shade * hurt_flash,
+                    shade,
                     atlas_uv: [
                         if corner_uv[0] < 0.5 {
                             rect.u_min
@@ -1138,7 +1532,7 @@ impl GlRenderer {
                         },
                     ],
                     local_uv: [0.5, 0.5],
-                    hurt_flash: 0.0,
+                    hurt_flash,
                 });
             }
         };
