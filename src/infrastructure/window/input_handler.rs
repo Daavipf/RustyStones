@@ -5,9 +5,9 @@ use crate::application::game_state::GameState;
 use crate::application::launch_config::WorldLaunchConfig;
 use crate::application::session::WorldSession;
 use crate::domain::ports::InputState;
-use crate::infrastructure::renderer::InventoryLayout;
 use crate::infrastructure::ui_menu::{
-    GameOverLayout, MainMenuLayout, MenuAction, PauseMenuLayout, SeedInputFieldState,
+    GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout,
+    SeedInputFieldState,
 };
 
 /// Contexto mutável compartilhado durante o despacho de eventos da janela GLFW.

@@ -58,7 +58,7 @@ impl AppRuntime {
             .create_window(
                 1280,
                 720,
-                "Voxel Craft - Rust Pure",
+                "Rusty Stones - Pure Rust",
                 glfw::WindowMode::Windowed,
             )
             .expect("Falha ao criar janela");

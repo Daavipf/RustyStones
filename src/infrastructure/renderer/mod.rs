@@ -8,7 +8,6 @@ mod hud_primitives;
 mod mob_models;
 mod shaders;
 
-pub use hud_inventory::InventoryLayout;
 pub use hud_primitives::UiRenderContext;
 
 use std::collections::HashMap;

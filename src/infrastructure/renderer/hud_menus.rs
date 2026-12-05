@@ -24,7 +24,7 @@ pub fn build_main_menu_vertices(
 
     draw_centered_text(
         verts,
-        "RUSTCRAFT VOXEL",
+        "RUSTYSTONES",
         layout.title_pos.0,
         layout.title_pos.1,
         3.6,
