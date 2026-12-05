@@ -320,7 +320,7 @@ impl Entity {
 
         // 4. Ataque Corpo a Corpo de Mobs Agressivos
         if self.kind.is_hostile() && dist_to_player < 1.35 && self.attack_cooldown <= 0.0 {
-            if player.apply_external_damage(3.0, DamageSource::EntityAttack, events) {
+            if player.apply_damage(3.0, DamageSource::EntityAttack, events) {
                 self.attack_cooldown = 1.0;
                 let mut kb = Vec3::new(to_player.x, 0.0, to_player.z);
                 if kb.length_squared() > 1e-4 {

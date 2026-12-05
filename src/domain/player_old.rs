@@ -1,4 +1,4 @@
-use super::events::{EventBus, GameEvent};
+/*use super::events::{EventBus, GameEvent};
 use super::health::{DamageSource, Health};
 use super::inventory::{FoodType, Inventory, ItemCategory};
 use super::physics::Aabb;
@@ -470,3 +470,4 @@ impl Player {
         false
     }
 }
+*/
