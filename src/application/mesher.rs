@@ -9,6 +9,7 @@ pub struct Vertex {
     pub shade: f32,
     pub atlas_uv: [f32; 2],
     pub local_uv: [f32; 2],
+    pub hurt_flash: f32, // 0.0 = normal, > 0.0 = tintura vermelha de dano
 }
 
 pub struct ChunkMesh {
@@ -144,6 +145,7 @@ pub fn build_chunk_mesh(
                                 shade: face_def.shade,
                                 atlas_uv: face_atlas_uvs[i],
                                 local_uv: LOCAL_UVS[i],
+                                hurt_flash: 0.0,
                             });
                         }
 
