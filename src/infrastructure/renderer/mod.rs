@@ -22,6 +22,7 @@ use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
 use crate::domain::entity::Entity;
 use crate::domain::item_drop::DroppedItem;
+use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::BlockFace;
 use crate::infrastructure::texture_loader::{
     load_bitmap_font, AtlasBuilder, TextureAtlas, UiAtlas,
@@ -188,14 +189,15 @@ impl GlRenderer {
         viewport_size: (f32, f32),
         drops: &[DroppedItem],
         entities: &[Entity],
+        world: &impl WorldAccess,
         ui: &UiRenderContext<'_>,
     ) {
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
         self.draw_chunks(gl, mvp);
 
         if ui.game_state != GameState::MainMenu {
-            self.render_drops(gl, mvp, drops);
-            self.render_entities(gl, mvp, entities);
+            self.render_drops(gl, mvp, drops, world);
+            self.render_entities(gl, mvp, entities, world);
         }
 
         if ui.game_state.should_render_gameplay_hud() {

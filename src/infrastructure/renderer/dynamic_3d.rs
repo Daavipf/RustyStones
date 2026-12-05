@@ -4,6 +4,7 @@ use glow::HasContext;
 use crate::application::mesher::Vertex;
 use crate::domain::block::BlockId;
 use crate::domain::item_drop::DroppedItem;
+use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider, UvRect};
 use crate::infrastructure::texture_loader::TextureAtlas;
 
@@ -42,6 +43,7 @@ pub fn push_textured_cube(
     scale: Vec3,
     face_uvs: [UvRect; 3],
     hurt_flash: f32,
+    sky_light: f32,
 ) {
     for &(corner, shade, corner_uv, face_kind) in &UNIT_CUBE {
         let rect = face_uvs[face_kind];
@@ -63,6 +65,7 @@ pub fn push_textured_cube(
             ],
             local_uv: [0.5, 0.5],
             hurt_flash,
+            sky_light,
         });
     }
 }
@@ -91,7 +94,22 @@ pub(super) unsafe fn flush_dynamic_3d_batch(
     gl.draw_arrays(glow::TRIANGLES, 0, verts.len() as i32);
 }
 
-pub fn build_drop_vertices(verts: &mut Vec<Vertex>, atlas: &TextureAtlas, drops: &[DroppedItem]) {
+#[inline]
+pub fn sample_normalized_sky_light(world: &impl WorldAccess, pos: Vec3) -> f32 {
+    let raw = world.get_sky_light(
+        pos.x.floor() as i32,
+        pos.y.floor() as i32,
+        pos.z.floor() as i32,
+    );
+    (raw as f32 / 15.0).clamp(0.0, 1.0)
+}
+
+pub fn build_drop_vertices(
+    verts: &mut Vec<Vertex>,
+    atlas: &TextureAtlas,
+    drops: &[DroppedItem],
+    world: &impl WorldAccess,
+) {
     for drop in drops {
         let block = drop.item.as_block().unwrap_or(BlockId::Stone);
         let face_uvs = [
@@ -102,7 +120,16 @@ pub fn build_drop_vertices(verts: &mut Vec<Vertex>, atlas: &TextureAtlas, drops:
         let bob = (drop.age * 3.5).sin() * 0.06 + 0.06;
         let rot = Quat::from_rotation_y(drop.spin_angle);
         let center = drop.position + Vec3::new(0.0, bob, 0.0);
-        push_textured_cube(verts, center, rot, Vec3::splat(0.28), face_uvs, 0.0);
+        let sky_light = sample_normalized_sky_light(world, center);
+        push_textured_cube(
+            verts,
+            center,
+            rot,
+            Vec3::splat(0.28),
+            face_uvs,
+            0.0,
+            sky_light,
+        );
     }
 }
 
@@ -112,12 +139,13 @@ impl GlRenderer {
         gl: &glow::Context,
         mvp: Mat4,
         drops: &[DroppedItem],
+        world: &impl WorldAccess,
     ) {
         if drops.is_empty() {
             return;
         }
         self.dynamic_3d_scratch.clear();
-        build_drop_vertices(&mut self.dynamic_3d_scratch, &self.atlas, drops);
+        build_drop_vertices(&mut self.dynamic_3d_scratch, &self.atlas, drops, world);
         flush_dynamic_3d_batch(
             gl,
             self.program,

@@ -3,10 +3,11 @@ use glam::{Mat4, Quat, Vec3};
 use crate::application::mesher::Vertex;
 use crate::domain::block::BlockId;
 use crate::domain::entity::{Entity, MobKind};
+use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
 use crate::infrastructure::texture_loader::TextureAtlas;
 
-use super::dynamic_3d::{flush_dynamic_3d_batch, push_textured_cube};
+use super::dynamic_3d::{flush_dynamic_3d_batch, push_textured_cube, sample_normalized_sky_light};
 use super::GlRenderer;
 
 /// Definição declarativa de uma parte articulada de mob.
@@ -143,7 +144,12 @@ fn parts_for_mob(kind: MobKind) -> &'static [MobPartDef] {
     }
 }
 
-pub fn build_entity_vertices(verts: &mut Vec<Vertex>, atlas: &TextureAtlas, entities: &[Entity]) {
+pub fn build_entity_vertices(
+    verts: &mut Vec<Vertex>,
+    atlas: &TextureAtlas,
+    entities: &[Entity],
+    world: &impl WorldAccess,
+) {
     for ent in entities {
         let rot_y = Quat::from_rotation_y(-ent.yaw);
         let hurt_flash = if ent.health.is_invulnerable() {
@@ -152,6 +158,9 @@ pub fn build_entity_vertices(verts: &mut Vec<Vertex>, atlas: &TextureAtlas, enti
             0.0
         };
         let swing = ent.walk_anim_phase.sin() * 0.45;
+        let (_, height) = ent.kind.dimensions();
+        let sample_pos = ent.position + Vec3::new(0.0, height * 0.5, 0.0);
+        let sky_light = sample_normalized_sky_light(world, sample_pos);
 
         for part in parts_for_mob(ent.kind) {
             let rect = atlas.get_uv(part.texture, BlockFace::South);
@@ -168,6 +177,7 @@ pub fn build_entity_vertices(verts: &mut Vec<Vertex>, atlas: &TextureAtlas, enti
                 Vec3::from(part.size),
                 [rect; 3],
                 hurt_flash,
+                sky_light,
             );
         }
     }
@@ -179,12 +189,13 @@ impl GlRenderer {
         gl: &glow::Context,
         mvp: Mat4,
         entities: &[Entity],
+        world: &impl WorldAccess,
     ) {
         if entities.is_empty() {
             return;
         }
         self.dynamic_3d_scratch.clear();
-        build_entity_vertices(&mut self.dynamic_3d_scratch, &self.atlas, entities);
+        build_entity_vertices(&mut self.dynamic_3d_scratch, &self.atlas, entities, world);
         flush_dynamic_3d_batch(
             gl,
             self.program,
