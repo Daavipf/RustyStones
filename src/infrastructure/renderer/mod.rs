@@ -8,7 +8,7 @@ mod hud_primitives;
 mod mob_models;
 mod shaders;
 
-pub use hud_primitives::UiRenderContext;
+pub use hud_primitives::{DebugOverlayInfo, UiRenderContext};
 
 use std::collections::HashMap;
 use std::path::Path;

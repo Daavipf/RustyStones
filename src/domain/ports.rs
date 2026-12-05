@@ -4,6 +4,7 @@ use super::chunk::{Chunk, ChunkCoord};
 pub trait WorldAccess {
     fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockId;
     fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) -> bool;
+    fn get_sky_light(&self, wx: i32, wy: i32, wz: i32) -> u8;
 }
 
 pub trait TerrainGenerator {
