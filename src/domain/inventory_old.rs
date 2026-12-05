@@ -1,4 +1,4 @@
-use super::block::BlockId;
+/*use super::block::BlockId;
 
 pub const MAX_STACK: u8 = 64;
 pub const HOTBAR_SLOTS: usize = 9;
@@ -271,3 +271,4 @@ impl Inventory {
             .unwrap_or(1.5) // Dano base com a mão vazia
     }
 }
+*/
