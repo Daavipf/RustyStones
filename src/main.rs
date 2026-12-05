@@ -11,16 +11,11 @@ use glow::HasContext;
 use application::game_state::GameState;
 use application::launch_config::WorldLaunchConfig;
 use application::mesher::build_chunk_mesh;
+use application::session::WorldSession;
 use application::world_service::WorldService;
-use domain::block::BlockId;
-use domain::entity::{EntityWorld, MobKind};
-use domain::events::{EventBus, GameEvent};
-use domain::inventory::{FoodType, Inventory, ItemCategory, ItemId};
-use domain::item_drop::DropWorld;
-use domain::physics::Aabb;
-use domain::player::Player;
-use domain::ports::{InputState, WorldAccess};
-use domain::raycast::{raycast_target, RayTarget};
+use domain::events::GameEvent;
+use domain::ports::InputState;
+use domain::raycast::raycast_target;
 use infrastructure::procedural_generator::ProceduralWorldGenerator;
 use infrastructure::renderer::{GlRenderer, InventoryLayout, UiRenderContext};
 use infrastructure::ui_menu::{
@@ -29,29 +24,28 @@ use infrastructure::ui_menu::{
 
 /// Constrói ou reinicia uma sessão completa de mundo a partir da `seed` informada:
 /// - Limpa chunks antigos na RAM e libera VAOs/VBOs/EBOs antigos na GPU
+/// - Inicializa `WorldSession` (`Player`, `Inventory`, `DropWorld`, `EntityWorld` e `EventBus`)
 /// - Pré-carrega chunks ao redor do ponto de spawn e envia as novas malhas à GPU
-/// - Inicializa `Player`, `Inventory`, `DropWorld`, `EntityWorld` e `EventBus`
 unsafe fn initialize_world_session(
     gl: &glow::Context,
     renderer: &mut GlRenderer,
     world: &mut WorldService<ProceduralWorldGenerator>,
     seed: u64,
-) -> (Player, Vec3, Inventory, DropWorld, EntityWorld, EventBus) {
+) -> WorldSession {
     let generator = ProceduralWorldGenerator::new(seed);
-    let spawn_y = generator.surface_height_at(0, 0);
-    let pig_y = generator.surface_height_at(4, 4);
-    let sheep_y = generator.surface_height_at(-6, 3);
-    let zombie_y = generator.surface_height_at(10, -8);
+    let spawn_pos = Vec3::new(0.5, generator.surface_height_at(0, 0), 0.5);
+    let pig_pos = Vec3::new(4.5, generator.surface_height_at(4, 4), 4.5);
+    let sheep_pos = Vec3::new(-5.5, generator.surface_height_at(-6, 3), 3.5);
+    let zombie_pos = Vec3::new(10.5, generator.surface_height_at(10, -8), -8.5);
 
     let removed_coords = world.reset_with_generator(generator);
     for coord in removed_coords {
         renderer.remove_chunk_mesh(gl, coord);
     }
 
-    let spawn_pos = Vec3::new(0.5, spawn_y, 0.5);
-    let player = Player::new(spawn_pos);
+    let session = WorldSession::new(seed, spawn_pos, pig_pos, sheep_pos, zombie_pos);
 
-    world.preload_around(player.position, 4);
+    world.preload_around(session.player.position, 4);
     for coord in world.take_dirty_chunks() {
         if let Some(chunk) = world.get_chunk(coord) {
             let mesh = build_chunk_mesh(chunk, world, &renderer.atlas);
@@ -59,27 +53,7 @@ unsafe fn initialize_world_session(
         }
     }
 
-    let mut inventory = Inventory::new();
-    inventory.add_item(ItemId::Food(FoodType::Apple), 4);
-    inventory.add_item(ItemId::Food(FoodType::CookedBeef), 4);
-
-    let drop_world = DropWorld::new();
-
-    let mut entity_world = EntityWorld::new(seed);
-    entity_world.spawn(MobKind::Pig, Vec3::new(4.5, pig_y, 4.5));
-    entity_world.spawn(MobKind::Sheep, Vec3::new(-5.5, sheep_y, 3.5));
-    entity_world.spawn(MobKind::Zombie, Vec3::new(10.5, zombie_y, -8.5));
-
-    let game_events = EventBus::new();
-
-    (
-        player,
-        spawn_pos,
-        inventory,
-        drop_world,
-        entity_world,
-        game_events,
-    )
+    session
 }
 
 /// Sincroniza o modo do cursor GLFW com o estado atual da máquina de estados e do inventário.
@@ -147,18 +121,12 @@ fn main() {
     let mut seed_field_state = SeedInputFieldState::default();
 
     let mut world = WorldService::new(ProceduralWorldGenerator::new(launch_config.seed), 6);
-    let (
-        mut player,
-        mut spawn_pos,
-        mut inventory,
-        mut drop_world,
-        mut entity_world,
-        mut game_events,
-    ) = unsafe { initialize_world_session(&gl, &mut renderer, &mut world, launch_config.seed) };
+    let mut session =
+        unsafe { initialize_world_session(&gl, &mut renderer, &mut world, launch_config.seed) };
 
     let mut hud_text = format!(
         "FPS: 60 | XYZ: {:.1}, {:.1}, {:.1}",
-        player.position.x, player.position.y, player.position.z
+        session.player.position.x, session.player.position.y, session.player.position.z
     );
     let mut last_frame = Instant::now();
     let mut fps_timer = Instant::now();
@@ -180,7 +148,10 @@ fn main() {
             let fps = frame_count as f32 / now.duration_since(fps_timer).as_secs_f32();
             hud_text = format!(
                 "FPS: {:.0} | XYZ: {:.1}, {:.1}, {:.1}",
-                fps, player.position.x, player.position.y, player.position.z
+                fps,
+                session.player.position.x,
+                session.player.position.y,
+                session.player.position.z
             );
             frame_count = 0;
             fps_timer = now;
@@ -219,12 +190,7 @@ fn main() {
                 WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
                     if game_state == GameState::Playing && inventory_open {
                         inventory_open = false;
-                        if let Some(cur) = inventory.cursor_stack.take() {
-                            let rem = inventory.add_item(cur.item, cur.count);
-                            if rem > 0 {
-                                drop_world.spawn_drop(cur.item, rem, player.eye_position());
-                            }
-                        }
+                        session.return_cursor_item_or_drop();
                         sync_cursor_mode(&mut window, game_state, inventory_open, &mut last_cursor);
                     } else if game_state.toggle_pause() {
                         sync_cursor_mode(&mut window, game_state, inventory_open, &mut last_cursor);
@@ -235,13 +201,7 @@ fn main() {
                 {
                     inventory_open = !inventory_open;
                     if !inventory_open {
-                        // Se fechou o inventário segurando algo no cursor, devolve ao inventário
-                        if let Some(cur) = inventory.cursor_stack.take() {
-                            let rem = inventory.add_item(cur.item, cur.count);
-                            if rem > 0 {
-                                drop_world.spawn_drop(cur.item, rem, player.eye_position());
-                            }
-                        }
+                        session.return_cursor_item_or_drop();
                     }
                     sync_cursor_mode(&mut window, game_state, inventory_open, &mut last_cursor);
                 }
@@ -259,15 +219,15 @@ fn main() {
                         _ => None,
                     };
                     if let Some(s) = slot {
-                        inventory.selected_hotbar = s;
+                        session.inventory.selected_hotbar = s;
                     }
                 }
                 WindowEvent::Scroll(_, yoffset)
                     if game_state == GameState::Playing && !inventory_open =>
                 {
                     let delta = if yoffset > 0.0 { -1 } else { 1 };
-                    inventory.selected_hotbar =
-                        (inventory.selected_hotbar as isize + delta).rem_euclid(9) as usize;
+                    session.inventory.selected_hotbar =
+                        (session.inventory.selected_hotbar as isize + delta).rem_euclid(9) as usize;
                 }
                 WindowEvent::MouseButton(button, Action::Press, _) => {
                     if game_state == GameState::Playing {
@@ -278,10 +238,10 @@ fn main() {
                             {
                                 match button {
                                     MouseButton::Button1 => {
-                                        inventory.handle_slot_click(slot_idx, false)
+                                        session.inventory.handle_slot_click(slot_idx, false)
                                     }
                                     MouseButton::Button2 => {
-                                        inventory.handle_slot_click(slot_idx, true)
+                                        session.inventory.handle_slot_click(slot_idx, true)
                                     }
                                     _ => {}
                                 }
@@ -354,39 +314,15 @@ fn main() {
             match action {
                 MenuAction::RandomizeSeed => {
                     launch_config.randomize_seed();
-                    unsafe {
-                        let (new_player, new_spawn, new_inv, new_drops, new_entities, new_events) =
-                            initialize_world_session(
-                                &gl,
-                                &mut renderer,
-                                &mut world,
-                                launch_config.seed,
-                            );
-                        player = new_player;
-                        spawn_pos = new_spawn;
-                        inventory = new_inv;
-                        drop_world = new_drops;
-                        entity_world = new_entities;
-                        game_events = new_events;
-                    }
+                    session = unsafe {
+                        initialize_world_session(&gl, &mut renderer, &mut world, launch_config.seed)
+                    };
                     panoramic_time = 0.0;
                 }
                 MenuAction::StartWorld => {
-                    unsafe {
-                        let (new_player, new_spawn, new_inv, new_drops, new_entities, new_events) =
-                            initialize_world_session(
-                                &gl,
-                                &mut renderer,
-                                &mut world,
-                                launch_config.seed,
-                            );
-                        player = new_player;
-                        spawn_pos = new_spawn;
-                        inventory = new_inv;
-                        drop_world = new_drops;
-                        entity_world = new_entities;
-                        game_events = new_events;
-                    }
+                    session = unsafe {
+                        initialize_world_session(&gl, &mut renderer, &mut world, launch_config.seed)
+                    };
                     inventory_open = false;
                     damage_flash = 0.0;
                     game_state.start_world();
@@ -399,9 +335,7 @@ fn main() {
                 }
                 MenuAction::RespawnPlayer => {
                     if game_state.respawn() {
-                        player.respawn(spawn_pos, &mut inventory);
-                        drop_world = DropWorld::new();
-                        game_events = EventBus::new();
+                        session.respawn();
                         inventory_open = false;
                         damage_flash = 0.0;
                         sync_cursor_mode(&mut window, game_state, inventory_open, &mut last_cursor);
@@ -414,28 +348,14 @@ fn main() {
                         panoramic_time = 0.0;
                         seed_field_state.is_focused = true;
 
-                        // Limpa drops, inventário e recarrega panorama limpo na GPU
-                        unsafe {
-                            let (
-                                new_player,
-                                new_spawn,
-                                new_inv,
-                                new_drops,
-                                new_entities,
-                                new_events,
-                            ) = initialize_world_session(
+                        session = unsafe {
+                            initialize_world_session(
                                 &gl,
                                 &mut renderer,
                                 &mut world,
                                 launch_config.seed,
-                            );
-                            player = new_player;
-                            spawn_pos = new_spawn;
-                            inventory = new_inv;
-                            drop_world = new_drops;
-                            entity_world = new_entities;
-                            game_events = new_events;
-                        }
+                            )
+                        };
 
                         sync_cursor_mode(&mut window, game_state, inventory_open, &mut last_cursor);
                     }
@@ -480,7 +400,7 @@ fn main() {
             }
 
             // Carrega/descarrega chunks infinitos ao redor do jogador e atualiza malhas
-            let (_, unloaded) = world.update_around(player.position);
+            let (_, unloaded) = world.update_around(session.player.position);
             for coord in unloaded {
                 unsafe {
                     renderer.remove_chunk_mesh(&gl, coord);
@@ -495,11 +415,23 @@ fn main() {
                 }
             }
 
-            player.update(dt, &input, &world, &mut inventory, &mut game_events);
-            entity_world.update(dt, &mut player, &world, &mut drop_world, &mut game_events);
+            session.player.update(
+                dt,
+                &input,
+                &world,
+                &mut session.inventory,
+                &mut session.game_events,
+            );
+            session.entity_world.update(
+                dt,
+                &mut session.player,
+                &world,
+                &mut session.drop_world,
+                &mut session.game_events,
+            );
 
             // Processa eventos do domínio (Observer / Event-driven)
-            for ev in game_events.drain() {
+            for ev in session.game_events.drain() {
                 match ev {
                     GameEvent::PlayerDamaged { .. } => {
                         damage_flash = 1.0;
@@ -521,17 +453,19 @@ fn main() {
 
             // Atualiza física e atração magnética dos drops apenas se ainda estiver vivo/jogando
             if game_state == GameState::Playing {
-                let player_center = player.position + Vec3::new(0.0, 0.9, 0.0);
-                drop_world.update(dt, player_center, &mut inventory, &world);
+                let player_center = session.player.position + Vec3::new(0.0, 0.9, 0.0);
+                session
+                    .drop_world
+                    .update(dt, player_center, &mut session.inventory, &world);
 
                 let (block_hit, ray_target) = if !inventory_open {
                     raycast_target(
-                        player.eye_position(),
-                        player.look_direction(),
+                        session.player.eye_position(),
+                        session.player.look_direction(),
                         6.0, // Alcance para blocos
                         3.8, // Alcance corpo a corpo para entidades
                         &world,
-                        &entity_world.entities,
+                        &session.entity_world.entities,
                     )
                 } else {
                     (None, None)
@@ -540,72 +474,10 @@ fn main() {
                 selected_block = block_hit.map(|h| h.block_pos);
 
                 if input.primary_action {
-                    match ray_target {
-                        Some(RayTarget::Entity(ent_hit)) => {
-                            let weapon_damage = inventory.held_attack_damage();
-                            entity_world.damage_entity(
-                                ent_hit.entity_id,
-                                weapon_damage,
-                                player.position,
-                            );
-                        }
-                        Some(RayTarget::Block(hit)) => {
-                            let broken =
-                                world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
-                            if broken.is_breakable() {
-                                world.set_block(
-                                    hit.block_pos.x,
-                                    hit.block_pos.y,
-                                    hit.block_pos.z,
-                                    BlockId::Air,
-                                );
-                                let center = hit.block_pos.as_vec3() + Vec3::splat(0.5);
-                                if let Some(drop_block) = broken.drop_block() {
-                                    drop_world.spawn_drop(ItemId::Block(drop_block), 1, center);
-                                }
-                                if broken == BlockId::Leaves
-                                    && ((hit.block_pos.x.wrapping_mul(31)
-                                        ^ hit.block_pos.z.wrapping_mul(17))
-                                        & 7
-                                        == 0)
-                                {
-                                    drop_world.spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
-                                }
-                            }
-                        }
-                        None => {}
-                    }
+                    session.handle_primary_action(&mut world, ray_target);
                 } else if input.secondary_action {
                     if let Some(hit) = block_hit {
-                        if let Some(selected_stack) = inventory.selected_stack() {
-                            if selected_stack.item.category() == ItemCategory::Block {
-                                if let Some(block_to_place) = selected_stack.item.as_block() {
-                                    let target = hit.block_pos + hit.face_normal;
-                                    let block_aabb = Aabb {
-                                        min: target.as_vec3(),
-                                        max: target.as_vec3() + Vec3::ONE,
-                                    };
-                                    let player_aabb = player.current_aabb();
-                                    let overlaps_player = player_aabb.min.x < block_aabb.max.x
-                                        && player_aabb.max.x > block_aabb.min.x
-                                        && player_aabb.min.y < block_aabb.max.y
-                                        && player_aabb.max.y > block_aabb.min.y
-                                        && player_aabb.min.z < block_aabb.max.z
-                                        && player_aabb.max.z > block_aabb.min.z;
-
-                                    if !overlaps_player
-                                        && world.set_block(
-                                            target.x,
-                                            target.y,
-                                            target.z,
-                                            block_to_place,
-                                        )
-                                    {
-                                        inventory.consume_selected_one();
-                                    }
-                                }
-                            }
-                        }
+                        session.place_selected_block(&mut world, hit);
                     }
                 }
             }
@@ -615,30 +487,30 @@ fn main() {
         let aspect_ratio = viewport_size.0 / viewport_size.1.max(1.0);
         let mvp = if game_state.is_panoramic_camera() {
             GlRenderer::panoramic_mvp(
-                spawn_pos,
+                session.spawn_pos,
                 panoramic_time,
                 aspect_ratio,
                 70.0_f32.to_radians(),
             )
         } else {
-            let target_fov = if player.is_sprinting && game_state == GameState::Playing {
+            let target_fov = if session.player.is_sprinting && game_state == GameState::Playing {
                 78.0_f32
             } else {
                 70.0_f32
             };
             let proj = Mat4::perspective_rh_gl(target_fov.to_radians(), aspect_ratio, 0.1, 250.0);
-            proj * player.view_matrix()
+            proj * session.player.view_matrix()
         };
 
         let ui_context = UiRenderContext {
             game_state,
-            inventory: &inventory,
+            inventory: &session.inventory,
             inventory_open,
             cursor_pos: cursor_screen_pos,
             hud_debug_text: &hud_text,
-            health: player.health.current,
-            hunger: player.hunger,
-            eat_progress: player.eat_progress(),
+            health: session.player.health.current,
+            hunger: session.player.hunger,
+            eat_progress: session.player.eat_progress(),
             damage_flash,
             launch_config: &launch_config,
             seed_field_state: &seed_field_state,
@@ -650,8 +522,8 @@ fn main() {
                 mvp,
                 selected_block,
                 viewport_size,
-                &drop_world.drops,
-                &entity_world.entities,
+                &session.drop_world.drops,
+                &session.entity_world.entities,
                 &ui_context,
             );
         }
