@@ -1,134 +1,12 @@
-use crate::application::launch_config::WorldLaunchConfig;
+use super::{MenuAction, MenuButton, SeedInputFieldState, UiRect};
 
-/// Ações de interface emitidas pelos cliques de mouse nos layouts de menu.
-/// Mantém o `GlRenderer` desacoplado de regras de transição ou de mundo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuAction {
-    StartWorld,
-    RandomizeSeed,
-    ResumeGame,
-    RespawnPlayer,
-    QuitToMenu,
-    ExitApp,
-}
-
-/// Caixa delimitadora 2D em coordenadas de tela (origem no canto superior esquerdo, em pixels).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct UiRect {
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-}
-
-impl UiRect {
-    #[inline]
-    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-        Self { x, y, w, h }
-    }
-
-    /// Hit-test idêntico ao utilizado no `InventoryLayout` para evitar
-    /// dessincronização entre renderização e cliques de mouse.
-    #[inline]
-    pub fn contains(&self, mx: f32, my: f32) -> bool {
-        mx >= self.x && mx <= self.x + self.w && my >= self.y && my <= self.y + self.h
-    }
-
-    #[inline]
-    pub fn center(&self) -> (f32, f32) {
-        (self.x + self.w * 0.5, self.y + self.h * 0.5)
-    }
-}
-
-/// Representa um botão interativo nos menus da interface.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MenuButton {
-    pub rect: UiRect,
-    pub label: &'static str,
-    pub action: MenuAction,
-}
-
-impl MenuButton {
-    #[inline]
-    pub const fn new(rect: UiRect, label: &'static str, action: MenuAction) -> Self {
-        Self {
-            rect,
-            label,
-            action,
-        }
-    }
-
-    #[inline]
-    pub fn contains(&self, mx: f32, my: f32) -> bool {
-        self.rect.contains(mx, my)
-    }
-}
-
-/// Estado interativo do campo de texto de Seed no `MainMenu`.
-/// Encapsula o foco do input, cursor piscante e delegação para `WorldLaunchConfig`.
-#[derive(Debug, Clone)]
-pub struct SeedInputFieldState {
-    pub is_focused: bool,
-    pub cursor_blink_timer: f32,
-    pub max_visible_chars: usize,
-}
-
-impl Default for SeedInputFieldState {
-    fn default() -> Self {
-        Self {
-            is_focused: true,
-            cursor_blink_timer: 0.0,
-            max_visible_chars: 20,
-        }
-    }
-}
-
-impl SeedInputFieldState {
-    /// Atualiza o temporizador visual do cursor piscante.
-    pub fn update(&mut self, dt: f32) {
-        self.cursor_blink_timer = (self.cursor_blink_timer + dt) % 1.0;
-    }
-
-    /// Indica se o cursor `_` deve estar visível no frame atual.
-    #[inline]
-    pub fn is_cursor_visible(&self) -> bool {
-        self.is_focused && self.cursor_blink_timer < 0.55
-    }
-
-    /// Processa entrada de caractere digitado pelo GLFW (`WindowEvent::Char`).
-    pub fn on_char_input(&mut self, ch: char, config: &mut WorldLaunchConfig) {
-        if !self.is_focused {
-            return;
-        }
-        if config.seed_input.len() < self.max_visible_chars {
-            config.push_seed_char(ch);
-            self.cursor_blink_timer = 0.0;
-        }
-    }
-
-    /// Processa tecla `Backspace` para remover o último caractere da seed.
-    pub fn on_backspace(&mut self, config: &mut WorldLaunchConfig) {
-        if !self.is_focused {
-            return;
-        }
-        config.pop_seed_char();
-        self.cursor_blink_timer = 0.0;
-    }
-
-    /// Formata o texto exibido dentro da caixa da seed (mostrando placeholder ou cursor).
-    pub fn display_text(&self, config: &WorldLaunchConfig) -> String {
-        let base = if config.seed_input.is_empty() {
-            String::new()
-        } else {
-            config.seed_input.clone()
-        };
-
-        if self.is_cursor_visible() {
-            format!("{}_", base)
-        } else {
-            base
-        }
-    }
+/// Retorna a `MenuAction` do primeiro botão que contém a coordenada `(mx, my)`.
+#[inline]
+pub fn first_clicked_action(buttons: &[&MenuButton], mx: f32, my: f32) -> Option<MenuAction> {
+    buttons
+        .iter()
+        .find(|button| button.contains(mx, my))
+        .map(|button| button.action)
 }
 
 /// Layout proporcional do Menu Principal (`GameState::MainMenu`).
@@ -152,7 +30,6 @@ impl MainMenuLayout {
         let cx = w * 0.5;
         let cy = h * 0.5;
 
-        // Largura base responsiva limitada para telas ultrawide ou pequenas
         let panel_w = (w * 0.36).clamp(320.0, 520.0);
         let control_h = (h * 0.068).clamp(40.0, 56.0);
         let spacing = (h * 0.024).clamp(12.0, 22.0);
@@ -160,7 +37,6 @@ impl MainMenuLayout {
         let title_pos = (cx, (cy - control_h * 3.6).max(48.0));
         let subtitle_pos = (cx, title_pos.1 + 36.0);
 
-        // Linha do campo de Seed + botão de aleatorizar ("RND")
         let seed_row_y = cy - control_h * 1.1;
         let rnd_btn_w = (control_h * 1.35).clamp(52.0, 76.0);
         let gap = 8.0;
@@ -173,7 +49,6 @@ impl MainMenuLayout {
             UiRect::new(row_left + input_w + gap, seed_row_y, rnd_btn_w, control_h);
         let seed_hint_pos = (row_left, seed_row_y + control_h + 8.0);
 
-        // Botões principais empilhados
         let play_y = seed_row_y + control_h + spacing + 24.0;
         let play_rect = UiRect::new(row_left, play_y, panel_w, control_h);
 
@@ -212,16 +87,8 @@ impl MainMenuLayout {
             return None;
         }
 
-        // Qualquer clique fora do input retira o foco de digitação
         seed_state.is_focused = false;
-
-        for button in self.buttons() {
-            if button.contains(mx, my) {
-                return Some(button.action);
-            }
-        }
-
-        None
+        first_clicked_action(&self.buttons(), mx, my)
     }
 }
 
@@ -269,13 +136,9 @@ impl PauseMenuLayout {
         [&self.resume_button, &self.quit_to_menu_button]
     }
 
+    #[inline]
     pub fn handle_click(&self, mx: f32, my: f32) -> Option<MenuAction> {
-        for button in self.buttons() {
-            if button.contains(mx, my) {
-                return Some(button.action);
-            }
-        }
-        None
+        first_clicked_action(&self.buttons(), mx, my)
     }
 }
 
@@ -326,12 +189,8 @@ impl GameOverLayout {
         [&self.respawn_button, &self.main_menu_button]
     }
 
+    #[inline]
     pub fn handle_click(&self, mx: f32, my: f32) -> Option<MenuAction> {
-        for button in self.buttons() {
-            if button.contains(mx, my) {
-                return Some(button.action);
-            }
-        }
-        None
+        first_clicked_action(&self.buttons(), mx, my)
     }
 }
