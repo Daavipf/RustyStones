@@ -1,30 +1,12 @@
 use glfw::{Action, CursorMode, Key, MouseButton, WindowEvent};
 use glow::HasContext;
 
+use super::WindowInputContext;
 use crate::application::game_state::GameState;
-use crate::application::launch_config::WorldLaunchConfig;
-use crate::application::session::WorldSession;
 use crate::domain::ports::InputState;
 use crate::infrastructure::ui_menu::{
     GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout,
-    SeedInputFieldState,
 };
-
-/// Contexto mutável compartilhado durante o despacho de eventos da janela GLFW.
-pub struct WindowInputContext<'a> {
-    pub gl: &'a glow::Context,
-    pub window: &'a mut glfw::PWindow,
-    pub game_state: &'a mut GameState,
-    pub session: &'a mut WorldSession,
-    pub launch_config: &'a mut WorldLaunchConfig,
-    pub seed_field_state: &'a mut SeedInputFieldState,
-    pub inventory_open: &'a mut bool,
-    pub debug_overlay_open: &'a mut bool,
-    pub viewport_size: &'a mut (f32, f32),
-    pub cursor_screen_pos: &'a mut (f32, f32),
-    pub last_cursor: &'a mut Option<(f64, f64)>,
-    pub sync_cursor: fn(&mut glfw::PWindow, GameState, bool, &mut Option<(f64, f64)>),
-}
 
 /// Processa um único `WindowEvent`, atualizando o `InputState` do frame,
 /// o tamanho em cache da viewport e retornando eventual `MenuAction`.
@@ -188,32 +170,4 @@ pub fn process_window_event(
     }
 
     pending_menu_action
-}
-
-/// Lê o estado contínuo das teclas de movimento e do botão direito segurado.
-pub fn sample_continuous_input(
-    window: &glfw::PWindow,
-    inventory_open: bool,
-    input: &mut InputState,
-) {
-    if inventory_open {
-        return;
-    }
-
-    if window.get_key(Key::W) == Action::Press {
-        input.forward += 1.0;
-    }
-    if window.get_key(Key::S) == Action::Press {
-        input.forward -= 1.0;
-    }
-    if window.get_key(Key::D) == Action::Press {
-        input.right += 1.0;
-    }
-    if window.get_key(Key::A) == Action::Press {
-        input.right -= 1.0;
-    }
-    input.jump = window.get_key(Key::Space) == Action::Press;
-    input.sneak = window.get_key(Key::LeftShift) == Action::Press;
-    input.sprint = window.get_key(Key::LeftControl) == Action::Press;
-    input.secondary_held = window.get_mouse_button(MouseButton::Button2) == Action::Press;
 }

@@ -1,0 +1,103 @@
+use glam::{IVec3, Vec3};
+
+use super::AppRuntime;
+use crate::application::game_state::GameState;
+use crate::domain::events::GameEvent;
+use crate::domain::ports::InputState;
+use crate::domain::raycast::raycast_target;
+use crate::infrastructure::window::menu_actions::sync_world_meshes_budget;
+use crate::infrastructure::window::sync_cursor_mode;
+
+impl AppRuntime {
+    pub(super) fn tick_gameplay(&mut self, dt: f32, input: &InputState) -> Option<IVec3> {
+        if !self.game_state.should_simulate_gameplay() {
+            return None;
+        }
+
+        self.damage_flash = (self.damage_flash - dt * 2.5).max(0.0);
+
+        if self.game_state == GameState::Playing {
+            self.session
+                .world_time
+                .update(dt, &mut self.session.game_events);
+        }
+
+        let (_, unloaded) = self.world.update_around(self.session.player.position);
+        unsafe {
+            sync_world_meshes_budget(&self.gl, &mut self.renderer, &mut self.world, unloaded, 2);
+        }
+
+        self.session.player.update(
+            dt,
+            input,
+            &self.world,
+            &mut self.session.inventory,
+            &mut self.session.game_events,
+        );
+        self.session.entity_world.update(
+            dt,
+            &mut self.session.player,
+            &self.world,
+            &self.session.world_time,
+            &mut self.session.drop_world,
+            &mut self.session.game_events,
+        );
+
+        for ev in self.session.game_events.drain() {
+            match ev {
+                GameEvent::PlayerDamaged { .. } => {
+                    self.damage_flash = 1.0;
+                }
+                GameEvent::PlayerDied { .. } => {
+                    self.inventory_open = false;
+                    if self.game_state.on_player_died() {
+                        sync_cursor_mode(
+                            &mut self.window,
+                            self.game_state,
+                            self.inventory_open,
+                            &mut self.last_cursor,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if self.game_state != GameState::Playing {
+            return None;
+        }
+
+        let player_center = self.session.player.position + Vec3::new(0.0, 0.9, 0.0);
+        self.session
+            .drop_world
+            .update(dt, player_center, &mut self.session.inventory, &self.world);
+
+        let (block_hit, ray_target) = if !self.inventory_open {
+            raycast_target(
+                self.session.player.eye_position(),
+                self.session.player.look_direction(),
+                6.0,
+                3.8,
+                &self.world,
+                &self.session.entity_world.entities,
+            )
+        } else {
+            (None, None)
+        };
+
+        if input.primary_action {
+            self.session
+                .handle_primary_action(&mut self.world, ray_target);
+        } else if input.secondary_action {
+            if let Some(hit) = block_hit {
+                self.session.place_selected_block(&mut self.world, hit);
+            }
+        }
+
+        if self.debug_overlay_open {
+            self.debug_info = self.build_debug_overlay_info(block_hit);
+        }
+
+        block_hit.map(|h| h.block_pos)
+    }
+}
