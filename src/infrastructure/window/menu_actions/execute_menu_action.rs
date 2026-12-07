@@ -56,6 +56,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
             if ctx.game_state.respawn() {
                 ctx.session.respawn();
                 *ctx.inventory_open = false;
+                ctx.session.close_active_ui();
                 *ctx.damage_flash = 0.0;
                 (ctx.sync_cursor)(
                     ctx.window,
@@ -68,6 +69,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
         MenuAction::QuitToMenu => {
             if ctx.game_state.return_to_main_menu() {
                 *ctx.inventory_open = false;
+                ctx.session.close_active_ui();
                 *ctx.damage_flash = 0.0;
                 *ctx.panoramic_time = 0.0;
                 ctx.seed_field_state.is_focused = true;

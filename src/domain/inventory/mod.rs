@@ -2,6 +2,7 @@ mod items;
 mod slot_actions;
 
 pub use items::{FoodType, ItemCategory, ItemId};
+pub use slot_actions::apply_slot_click;
 
 pub const MAX_STACK: u8 = 64;
 pub const HOTBAR_SLOTS: usize = 9;

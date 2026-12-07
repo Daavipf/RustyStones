@@ -3,6 +3,7 @@ use glow::HasContext;
 
 use super::WindowInputContext;
 use crate::application::game_state::GameState;
+use crate::domain::block::WorkstationKind;
 use crate::domain::ports::InputState;
 use crate::infrastructure::ui_menu::{
     GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout,
@@ -47,7 +48,7 @@ pub fn process_window_event(
         WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
             if *ctx.game_state == GameState::Playing && *ctx.inventory_open {
                 *ctx.inventory_open = false;
-                ctx.session.return_cursor_item_or_drop();
+                ctx.session.close_active_ui();
                 (ctx.sync_cursor)(
                     ctx.window,
                     *ctx.game_state,
@@ -66,7 +67,8 @@ pub fn process_window_event(
         WindowEvent::Key(Key::E, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
             *ctx.inventory_open = !*ctx.inventory_open;
             if !*ctx.inventory_open {
-                ctx.session.return_cursor_item_or_drop();
+                ctx.session
+                    .open_workstation(WorkstationKind::PlayerInventory2x2);
             }
             (ctx.sync_cursor)(
                 ctx.window,

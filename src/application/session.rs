@@ -1,14 +1,16 @@
 use glam::{IVec3, Vec3};
 
-use crate::domain::block::BlockId;
+use crate::domain::block::{BlockId, BlockInteraction};
+use crate::domain::crafting::{CraftingSession, RecipeBook};
 use crate::domain::entity::{EntityWorld, MobKind};
 use crate::domain::events::EventBus;
-use crate::domain::inventory::{FoodType, Inventory, ItemCategory, ItemId};
+use crate::domain::inventory::{FoodType, Inventory, ItemCategory, ItemId, ItemStack};
 use crate::domain::item_drop::DropWorld;
 use crate::domain::physics::Aabb;
 use crate::domain::player::Player;
 use crate::domain::ports::WorldAccess;
 use crate::domain::raycast::{RayTarget, RaycastHit};
+use crate::domain::workstation::WorkstationKind;
 use crate::domain::world_time::WorldTime;
 
 /// Agrupa o estado de domínio e entidades ativas de uma sessão de jogo.
@@ -16,6 +18,8 @@ pub struct WorldSession {
     pub player: Player,
     pub spawn_pos: Vec3,
     pub inventory: Inventory,
+    pub crafting: CraftingSession,
+    pub active_workstation: Option<WorkstationKind>,
     pub drop_world: DropWorld,
     pub entity_world: EntityWorld,
     pub game_events: EventBus,
@@ -51,6 +55,8 @@ impl WorldSession {
             player,
             spawn_pos,
             inventory,
+            crafting: CraftingSession::new(WorkstationKind::PlayerInventory2x2),
+            active_workstation: None,
             drop_world,
             entity_world,
             game_events,
@@ -75,17 +81,102 @@ impl WorldSession {
         self.player.respawn(self.spawn_pos, &mut self.inventory);
         self.drop_world = DropWorld::new();
         self.game_events = EventBus::new();
+        self.active_workstation = None;
+        self.crafting = CraftingSession::default();
+    }
+
+    #[inline]
+    pub fn is_ui_open(&self) -> bool {
+        self.active_workstation.is_some()
+    }
+
+    /// Abre uma estação de trabalho (`PlayerInventory2x2` via tecla E ou `CraftingTable3x3` via bloco).
+    /// Se já houver uma UI aberta com itens na grade, devolve-os antes de reconfigurar.
+    pub fn open_workstation(&mut self, station: WorkstationKind) {
+        if self.active_workstation.is_some() {
+            self.return_crafting_inputs_or_drop();
+        }
+        self.crafting = CraftingSession::new(station);
+        self.active_workstation = Some(station);
+    }
+
+    /// Alterna o inventário do jogador (`PlayerInventory2x2`): abre se fechado, fecha se qualquer UI estiver aberta.
+    pub fn toggle_player_inventory(&mut self) -> bool {
+        if self.is_ui_open() {
+            self.close_active_ui();
+            false
+        } else {
+            self.open_workstation(WorkstationKind::PlayerInventory2x2);
+            true
+        }
+    }
+
+    /// Fecha a interface ativa (tecla E ou ESC), devolvendo tanto o `cursor_stack` quanto
+    /// todos os itens remanescentes em `crafting.input_slots` ao `Inventory` (ou dropando no mundo).
+    pub fn close_active_ui(&mut self) {
+        self.return_cursor_item_or_drop();
+        self.return_crafting_inputs_or_drop();
+        self.active_workstation = None;
     }
 
     /// Devolve ao inventário o item preso no cursor (ao fechar a UI) ou o dropa no mundo se estiver cheio.
     pub fn return_cursor_item_or_drop(&mut self) {
         if let Some(cur) = self.inventory.cursor_stack.take() {
-            let rem = self.inventory.add_item(cur.item, cur.count);
-            if rem > 0 {
-                self.drop_world
-                    .spawn_drop(cur.item, rem, self.player.eye_position());
+            self.give_or_drop_stack(cur);
+        }
+    }
+
+    /// Devolve ao inventário todos os itens remanescentes na grade de crafting ou os dropa no mundo.
+    pub fn return_crafting_inputs_or_drop(&mut self) {
+        for stack in self.crafting.drain_inputs() {
+            self.give_or_drop_stack(stack);
+        }
+    }
+
+    fn give_or_drop_stack(&mut self, stack: ItemStack) {
+        let rem = self.inventory.add_item(stack.item, stack.count);
+        if rem > 0 {
+            self.drop_world
+                .spawn_drop(stack.item, rem, self.player.eye_position());
+        }
+    }
+
+    /// Delega clique em slot de entrada da grade de crafting e atualiza o output reativamente.
+    pub fn click_crafting_input(&mut self, index: usize, right_click: bool) {
+        let book = RecipeBook::default();
+        self.crafting.handle_input_click(
+            index,
+            right_click,
+            &mut self.inventory.cursor_stack,
+            &book,
+        );
+    }
+
+    /// Delega clique no slot de saída da grade de crafting.
+    pub fn click_crafting_output(&mut self) -> bool {
+        let book = RecipeBook::default();
+        self.crafting
+            .handle_output_click(&mut self.inventory.cursor_stack, &book)
+    }
+
+    /// Executa a ação secundária (clique direito):
+    /// 1. Se o bloco mirado possui `BlockInteraction` (e o jogador não está agachado com Shift),
+    ///    abre a estação correspondente (ex.: `CraftingTable3x3`).
+    /// 2. Caso contrário, posiciona o bloco selecionado na hotbar.
+    pub fn handle_secondary_action<W: WorldAccess>(&mut self, world: &mut W, hit: RaycastHit) {
+        let target_block = world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
+
+        if !self.player.is_sneaking {
+            match target_block.interaction() {
+                BlockInteraction::OpenWorkstation(station) => {
+                    self.open_workstation(station);
+                    return;
+                }
+                BlockInteraction::None => {}
             }
         }
+
+        self.place_selected_block(world, hit);
     }
 
     /// Tenta quebrar o bloco na posição informada e gerar os respectivos drops no mundo.

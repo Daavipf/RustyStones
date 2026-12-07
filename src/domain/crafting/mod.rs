@@ -1,9 +1,11 @@
 pub mod catalog;
 mod matcher;
 mod recipe;
+mod session_state;
 
 pub use catalog::DEFAULT_RECIPES;
 pub use recipe::{Ingredient, ItemTag, Recipe, RecipeOutput, RecipePattern};
+pub use session_state::CraftingSession;
 
 use crate::domain::inventory::ItemStack;
 use crate::domain::workstation::CraftingGridState;

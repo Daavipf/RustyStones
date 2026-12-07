@@ -43,23 +43,29 @@ impl AppRuntime {
             &mut self.session.game_events,
         );
 
+        let mut player_died = false;
         for ev in self.session.game_events.drain() {
             match ev {
                 GameEvent::PlayerDamaged { .. } => {
                     self.damage_flash = 1.0;
                 }
                 GameEvent::PlayerDied { .. } => {
-                    self.inventory_open = false;
-                    if self.game_state.on_player_died() {
-                        sync_cursor_mode(
-                            &mut self.window,
-                            self.game_state,
-                            self.inventory_open,
-                            &mut self.last_cursor,
-                        );
-                    }
+                    player_died = true;
                 }
                 _ => {}
+            }
+        }
+
+        if player_died {
+            self.session.close_active_ui();
+            self.inventory_open = false;
+            if self.game_state.on_player_died() {
+                sync_cursor_mode(
+                    &mut self.window,
+                    self.game_state,
+                    self.inventory_open,
+                    &mut self.last_cursor,
+                );
             }
         }
 
@@ -90,7 +96,16 @@ impl AppRuntime {
                 .handle_primary_action(&mut self.world, ray_target);
         } else if input.secondary_action {
             if let Some(hit) = block_hit {
-                self.session.place_selected_block(&mut self.world, hit);
+                self.session.handle_secondary_action(&mut self.world, hit);
+                if self.session.is_ui_open() && !self.inventory_open {
+                    self.inventory_open = true;
+                    sync_cursor_mode(
+                        &mut self.window,
+                        self.game_state,
+                        self.inventory_open,
+                        &mut self.last_cursor,
+                    );
+                }
             }
         }
 
