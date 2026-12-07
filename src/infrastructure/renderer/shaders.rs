@@ -52,17 +52,7 @@ void main() {
     // Curva perceptual estilo Minecraft (potência leve realça penumbras e contrastes de caverna)
     float perceptual_light = pow(clamp(light_level, 0.0, 1.0), 1.15);
 
-    vec3 tex_color = texture(u_atlas, v_atlas_uv).rgb * (v_shade * perceptual_light);
-
-    vec2 edge_dist = min(v_local_uv, 1.0 - v_local_uv);
-    float d = min(edge_dist.x, edge_dist.y);
-    vec2 fw = fwidth(v_local_uv);
-    float pixel_size = max(fw.x, fw.y);
-    float border_width = max(0.015, pixel_size * 1.0);
-    float dist_fade = 1.0 - clamp((v_dist - 16.0) / 40.0, 0.0, 1.0);
-    float border_mask = (1.0 - smoothstep(border_width * 0.5, border_width * 1.5, d)) * dist_fade;
-
-    vec3 block_color = mix(tex_color, tex_color * 0.88, border_mask);
+    vec3 block_color = texture(u_atlas, v_atlas_uv).rgb * (v_shade * perceptual_light);
     block_color = mix(block_color, vec3(0.95, 0.12, 0.12), clamp(v_hurt_flash, 0.0, 0.72));
 
     // Mistura suave entre a cor do horizonte/fog e o céu para fundir o terreno distante com gl_clear_color

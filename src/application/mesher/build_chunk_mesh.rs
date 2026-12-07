@@ -1,8 +1,33 @@
 use super::sample_corner_lighting::sample_corner_lighting;
 use super::{ChunkMesh, Vertex, FACES};
+use crate::domain::block::BlockId;
 use crate::domain::chunk::{Chunk, CHUNK_DEPTH, CHUNK_HEIGHT, CHUNK_WIDTH};
 use crate::domain::ports::WorldAccess;
-use crate::domain::texture_atlas::TextureUvProvider;
+use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
+
+/// Retorna `true` se a face do bloco pode ser rotacionada aleatoriamente (padrão Minecraft).
+#[inline]
+fn supports_random_rotation(block: BlockId, face: BlockFace) -> bool {
+    match block {
+        BlockId::Stone | BlockId::Dirt | BlockId::Sand | BlockId::Leaves | BlockId::Bedrock => true,
+        BlockId::Grass | BlockId::Wood | BlockId::Cactus => {
+            matches!(face, BlockFace::Top | BlockFace::Bottom)
+        }
+        BlockId::Air => false,
+    }
+}
+
+/// Hash espacial determinístico (0..4) baseado nas coordenadas mundiais do bloco.
+#[inline]
+fn position_rotation_steps(wx: i32, wy: i32, wz: i32) -> usize {
+    let mut h =
+        (wx as u32).wrapping_mul(3129871) ^ (wz as u32).wrapping_mul(116129781) ^ (wy as u32);
+    h = h
+        .wrapping_mul(h)
+        .wrapping_mul(42317861)
+        .wrapping_add(h.wrapping_mul(11));
+    ((h >> 16) & 3) as usize
+}
 
 pub fn build_chunk_mesh(
     chunk: &Chunk,
@@ -28,6 +53,7 @@ pub fn build_chunk_mesh(
                 let wx = base_wx + x as i32;
                 let wy = y as i32;
                 let wz = base_wz + z as i32;
+                let rot_steps = position_rotation_steps(wx, wy, wz);
 
                 for face_def in &FACES {
                     let nx = wx + face_def.normal[0];
@@ -39,12 +65,16 @@ pub fn build_chunk_mesh(
                         let uv_rect = uv_provider.get_uv(block, face_def.face);
 
                         // Atenção: em OpenGL o topo da imagem .png (v_min) corresponde ao topo do bloco (Y=1.0)
-                        let face_atlas_uvs = [
+                        let mut face_atlas_uvs = [
                             [uv_rect.u_min, uv_rect.v_max],
                             [uv_rect.u_max, uv_rect.v_max],
                             [uv_rect.u_max, uv_rect.v_min],
                             [uv_rect.u_min, uv_rect.v_min],
                         ];
+
+                        if supports_random_rotation(block, face_def.face) {
+                            face_atlas_uvs.rotate_left(rot_steps);
+                        }
 
                         let mut corner_ao = [1.0_f32; 4];
 
