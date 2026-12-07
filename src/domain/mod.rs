@@ -1,5 +1,6 @@
 pub mod block;
 pub mod chunk;
+pub mod crafting;
 pub mod entity;
 pub mod events;
 pub mod health;
