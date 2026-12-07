@@ -1,8 +1,4 @@
-/// Tipos de estações de trabalho que podem ser abertas ao interagir com blocos.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum WorkstationKind {
-    CraftingTable,
-}
+pub use crate::domain::workstation::WorkstationKind;
 
 /// Define o comportamento ao pressionar o botão de ação secundária (clique direito)
 /// mirando diretamente em um bloco do mundo.

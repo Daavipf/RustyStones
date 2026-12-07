@@ -1,4 +1,6 @@
-use super::{BlockDefinition, BlockId, BlockInteraction, DropRule, RotationPolicy, WorkstationKind};
+use super::{
+    BlockDefinition, BlockId, BlockInteraction, DropRule, RotationPolicy, WorkstationKind,
+};
 
 /// Tabela estática indexada diretamente por `BlockId as usize` ($O(1)$ sem branching).
 pub(super) const BLOCK_DEFS: [BlockDefinition; BlockId::COUNT] = [
@@ -140,6 +142,6 @@ pub(super) const BLOCK_DEFS: [BlockDefinition; BlockId::COUNT] = [
         damage_interval: 0.0,
         drop_rule: DropRule::SelfBlock,
         rotation_policy: RotationPolicy::None,
-        interaction: BlockInteraction::OpenWorkstation(WorkstationKind::CraftingTable),
+        interaction: BlockInteraction::OpenWorkstation(WorkstationKind::CraftingTable3x3),
     },
 ];
