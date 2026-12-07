@@ -1,21 +1,8 @@
 use super::sample_corner_lighting::sample_corner_lighting;
 use super::{ChunkMesh, Vertex, FACES};
-use crate::domain::block::BlockId;
 use crate::domain::chunk::{Chunk, CHUNK_DEPTH, CHUNK_HEIGHT, CHUNK_WIDTH};
 use crate::domain::ports::WorldAccess;
-use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
-
-/// Retorna `true` se a face do bloco pode ser rotacionada aleatoriamente (padrão Minecraft).
-#[inline]
-fn supports_random_rotation(block: BlockId, face: BlockFace) -> bool {
-    match block {
-        BlockId::Stone | BlockId::Dirt | BlockId::Sand | BlockId::Leaves | BlockId::Bedrock => true,
-        BlockId::Grass | BlockId::Wood | BlockId::Cactus => {
-            matches!(face, BlockFace::Top | BlockFace::Bottom)
-        }
-        BlockId::Air => false,
-    }
-}
+use crate::domain::texture_atlas::TextureUvProvider;
 
 /// Hash espacial determinístico (0..4) baseado nas coordenadas mundiais do bloco.
 #[inline]
@@ -46,7 +33,8 @@ pub fn build_chunk_mesh(
         for z in 0..CHUNK_DEPTH {
             for x in 0..CHUNK_WIDTH {
                 let block = chunk.get(x, y, z);
-                if !block.is_solid() {
+                let block_def = block.def();
+                if !block_def.solid {
                     continue;
                 }
 
@@ -64,7 +52,6 @@ pub fn build_chunk_mesh(
                         let start_idx = vertices.len() as u32;
                         let uv_rect = uv_provider.get_uv(block, face_def.face);
 
-                        // Atenção: em OpenGL o topo da imagem .png (v_min) corresponde ao topo do bloco (Y=1.0)
                         let mut face_atlas_uvs = [
                             [uv_rect.u_min, uv_rect.v_max],
                             [uv_rect.u_max, uv_rect.v_max],
@@ -72,7 +59,7 @@ pub fn build_chunk_mesh(
                             [uv_rect.u_min, uv_rect.v_min],
                         ];
 
-                        if supports_random_rotation(block, face_def.face) {
+                        if block_def.rotation_policy.supports_face(face_def.face) {
                             face_atlas_uvs.rotate_left(rot_steps);
                         }
 

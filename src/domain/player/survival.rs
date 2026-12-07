@@ -97,10 +97,10 @@ impl Player {
         for y in min_y..=max_y {
             for z in min_z..=max_z {
                 for x in min_x..=max_x {
-                    let props = world.get_block(x, y, z).properties();
-                    if props.contact_damage > max_contact_dmg {
-                        max_contact_dmg = props.contact_damage;
-                        interval = props.damage_interval.max(0.1);
+                    let def = world.get_block(x, y, z).def();
+                    if def.contact_damage > max_contact_dmg {
+                        max_contact_dmg = def.contact_damage;
+                        interval = def.damage_interval.max(0.1);
                     }
                 }
             }
