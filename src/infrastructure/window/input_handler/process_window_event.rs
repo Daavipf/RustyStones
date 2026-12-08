@@ -5,7 +5,7 @@ use super::WindowInputContext;
 use crate::application::game_state::GameState;
 use crate::domain::ports::InputState;
 use crate::infrastructure::ui_menu::{
-    GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout,
+    GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout, UiSlotTarget,
 };
 
 /// Processa um único `WindowEvent`, atualizando o `InputState` do frame,
@@ -22,11 +22,42 @@ pub fn process_window_event(
             *ctx.last_cursor = None;
             if !focused
                 && *ctx.game_state == GameState::Playing
-                && !*ctx.inventory_open
+                && !ctx.session.is_ui_open()
                 && ctx.window.get_cursor_mode() == CursorMode::Disabled
             {
                 ctx.window.set_cursor_mode(CursorMode::Normal);
             }
+        }
+        WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
+            if *ctx.game_state == GameState::Playing && ctx.session.is_ui_open() {
+                ctx.session.close_active_ui();
+                (ctx.sync_cursor)(
+                    ctx.window,
+                    *ctx.game_state,
+                    ctx.session.active_overlay,
+                    ctx.last_cursor,
+                );
+            } else if ctx.game_state.toggle_pause() {
+                (ctx.sync_cursor)(
+                    ctx.window,
+                    *ctx.game_state,
+                    ctx.session.active_overlay,
+                    ctx.last_cursor,
+                );
+            }
+        }
+        WindowEvent::Key(Key::E, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
+            if ctx.session.is_ui_open() {
+                ctx.session.close_active_ui();
+            } else {
+                ctx.session.open_player_inventory();
+            }
+            (ctx.sync_cursor)(
+                ctx.window,
+                *ctx.game_state,
+                ctx.session.active_overlay,
+                ctx.last_cursor,
+            );
         }
         WindowEvent::Char(ch) if *ctx.game_state == GameState::MainMenu => {
             ctx.seed_field_state.on_char_input(ch, ctx.launch_config);
@@ -43,37 +74,6 @@ pub fn process_window_event(
         }
         WindowEvent::Key(Key::F3, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
             *ctx.debug_overlay_open = !*ctx.debug_overlay_open;
-        }
-        WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
-            if *ctx.game_state == GameState::Playing && *ctx.inventory_open {
-                *ctx.inventory_open = false;
-                ctx.session.return_cursor_item_or_drop();
-                (ctx.sync_cursor)(
-                    ctx.window,
-                    *ctx.game_state,
-                    *ctx.inventory_open,
-                    ctx.last_cursor,
-                );
-            } else if ctx.game_state.toggle_pause() {
-                (ctx.sync_cursor)(
-                    ctx.window,
-                    *ctx.game_state,
-                    *ctx.inventory_open,
-                    ctx.last_cursor,
-                );
-            }
-        }
-        WindowEvent::Key(Key::E, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
-            *ctx.inventory_open = !*ctx.inventory_open;
-            if !*ctx.inventory_open {
-                ctx.session.return_cursor_item_or_drop();
-            }
-            (ctx.sync_cursor)(
-                ctx.window,
-                *ctx.game_state,
-                *ctx.inventory_open,
-                ctx.last_cursor,
-            );
         }
         WindowEvent::Key(key, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
             let slot = match key {
@@ -93,7 +93,7 @@ pub fn process_window_event(
             }
         }
         WindowEvent::Scroll(_, yoffset)
-            if *ctx.game_state == GameState::Playing && !*ctx.inventory_open =>
+            if *ctx.game_state == GameState::Playing && !ctx.session.is_ui_open() =>
         {
             let delta = if yoffset > 0.0 { -1 } else { 1 };
             ctx.session.inventory.selected_hotbar =
@@ -101,26 +101,39 @@ pub fn process_window_event(
         }
         WindowEvent::MouseButton(button, Action::Press, _) => {
             if *ctx.game_state == GameState::Playing {
-                if *ctx.inventory_open {
-                    let layout = InventoryLayout::compute(ctx.viewport_size.0, ctx.viewport_size.1);
-                    if let Some(slot_idx) =
-                        layout.slot_at(ctx.cursor_screen_pos.0, ctx.cursor_screen_pos.1)
+                if ctx.session.is_ui_open() {
+                    let layout = InventoryLayout::compute(
+                        ctx.viewport_size.0,
+                        ctx.viewport_size.1,
+                        ctx.session.active_overlay,
+                    );
+                    if let Some(target) =
+                        layout.hit_test(ctx.cursor_screen_pos.0, ctx.cursor_screen_pos.1)
                     {
-                        match button {
-                            MouseButton::Button1 => {
-                                ctx.session.inventory.handle_slot_click(slot_idx, false);
+                        let right_click = match button {
+                            MouseButton::Button1 => Some(false),
+                            MouseButton::Button2 => Some(true),
+                            _ => None,
+                        };
+                        if let Some(is_right) = right_click {
+                            match target {
+                                UiSlotTarget::Inventory(slot_idx) => {
+                                    ctx.session.inventory.handle_slot_click(slot_idx, is_right);
+                                }
+                                UiSlotTarget::CraftingInput(input_idx) => {
+                                    ctx.session.click_crafting_input(input_idx, is_right);
+                                }
+                                UiSlotTarget::CraftingOutput => {
+                                    ctx.session.click_crafting_output();
+                                }
                             }
-                            MouseButton::Button2 => {
-                                ctx.session.inventory.handle_slot_click(slot_idx, true);
-                            }
-                            _ => {}
                         }
                     }
                 } else if ctx.window.get_cursor_mode() != CursorMode::Disabled {
                     (ctx.sync_cursor)(
                         ctx.window,
                         *ctx.game_state,
-                        *ctx.inventory_open,
+                        ctx.session.active_overlay,
                         ctx.last_cursor,
                     );
                 } else {
@@ -152,7 +165,7 @@ pub fn process_window_event(
         WindowEvent::CursorPos(xpos, ypos) => {
             *ctx.cursor_screen_pos = (xpos as f32, ypos as f32);
             if *ctx.game_state == GameState::Playing
-                && !*ctx.inventory_open
+                && !ctx.session.is_ui_open()
                 && ctx.window.get_cursor_mode() == CursorMode::Disabled
             {
                 if let Some((lx, ly)) = *ctx.last_cursor {

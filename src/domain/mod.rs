@@ -1,5 +1,6 @@
 pub mod block;
 pub mod chunk;
+pub mod crafting;
 pub mod entity;
 pub mod events;
 pub mod health;
@@ -11,4 +12,5 @@ pub mod player;
 pub mod ports;
 pub mod raycast;
 pub mod texture_atlas;
+pub mod workstation;
 pub mod world_time;

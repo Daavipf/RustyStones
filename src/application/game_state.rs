@@ -1,3 +1,5 @@
+use crate::domain::workstation::WorkstationKind;
+
 /// Representa os quatro estados explícitos da máquina de estados da aplicação.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GameState {
@@ -107,5 +109,36 @@ impl GameState {
     #[inline]
     pub fn should_render_gameplay_hud(&self) -> bool {
         matches!(self, GameState::Playing)
+    }
+}
+
+/// Representa o overlay modal ativo durante o gameplay, impedindo estados inválidos
+/// (como inventário e bancada abertos simultaneamente).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveUiOverlay {
+    None,
+    PlayerInventory,
+    Workstation(WorkstationKind),
+}
+
+impl Default for ActiveUiOverlay {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+impl ActiveUiOverlay {
+    #[inline]
+    pub const fn is_open(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    #[inline]
+    pub const fn workstation_kind(self) -> Option<WorkstationKind> {
+        match self {
+            Self::None => None,
+            Self::PlayerInventory => Some(WorkstationKind::PlayerInventory2x2),
+            Self::Workstation(kind) => Some(kind),
+        }
     }
 }

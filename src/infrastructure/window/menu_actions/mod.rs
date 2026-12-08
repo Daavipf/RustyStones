@@ -8,7 +8,7 @@ pub use reset_world_session::reset_world_session;
 pub use sync_world_meshes_budget::sync_world_meshes_budget;
 pub use sync_world_meshes_to_gpu::sync_world_meshes_to_gpu;
 
-use crate::application::game_state::GameState;
+use crate::application::game_state::{ActiveUiOverlay, GameState};
 use crate::application::launch_config::WorldLaunchConfig;
 use crate::application::session::WorldSession;
 use crate::application::world_service::WorldService;
@@ -26,9 +26,8 @@ pub struct MenuActionContext<'a> {
     pub game_state: &'a mut GameState,
     pub launch_config: &'a mut WorldLaunchConfig,
     pub seed_field_state: &'a mut SeedInputFieldState,
-    pub inventory_open: &'a mut bool,
     pub damage_flash: &'a mut f32,
     pub panoramic_time: &'a mut f32,
     pub last_cursor: &'a mut Option<(f64, f64)>,
-    pub sync_cursor: fn(&mut glfw::PWindow, GameState, bool, &mut Option<(f64, f64)>),
+    pub sync_cursor: fn(&mut glfw::PWindow, GameState, ActiveUiOverlay, &mut Option<(f64, f64)>),
 }

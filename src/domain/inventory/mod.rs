@@ -1,13 +1,16 @@
+use serde::{Deserialize, Serialize};
 mod items;
 mod slot_actions;
 
+pub use items::ItemId as ItemKind;
 pub use items::{FoodType, ItemCategory, ItemId};
+pub use slot_actions::apply_slot_click;
 
 pub const MAX_STACK: u8 = 64;
 pub const HOTBAR_SLOTS: usize = 9;
 pub const TOTAL_SLOTS: usize = 36; // 0..9 = Hotbar, 9..36 = Inventário Interno (3x9)
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemStack {
     pub item: ItemId,
     pub count: u8,

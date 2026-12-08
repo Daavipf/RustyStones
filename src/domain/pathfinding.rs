@@ -29,8 +29,8 @@ fn heuristic(a: IVec3, b: IVec3) -> i32 {
 /// Verifica se uma entidade de ~2 blocos de altura cabe com os pés em `feet`
 #[inline]
 pub fn is_walkable_stand(feet: IVec3, world: &impl WorldAccess) -> bool {
-    let below = world.get_block(feet.x, feet.y - 1, feet.z);
-    if !below.is_solid() || below.properties().contact_damage > 0.0 {
+    let below = world.get_block(feet.x, feet.y - 1, feet.z).def();
+    if !below.solid || below.contact_damage > 0.0 {
         return false;
     }
     let body0 = world.get_block(feet.x, feet.y, feet.z);

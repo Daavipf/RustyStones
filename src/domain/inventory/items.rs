@@ -1,3 +1,5 @@
+use serde::{Deserialize, Serialize};
+
 use crate::domain::block::BlockId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -6,7 +8,8 @@ pub enum ItemCategory {
     Food,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FoodType {
     Apple,
     CookedBeef,
@@ -38,7 +41,8 @@ impl FoodType {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ItemId {
     Block(BlockId),
     Food(FoodType),

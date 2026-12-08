@@ -32,13 +32,13 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
                     );
                 }
             }
-            *ctx.inventory_open = false;
+            ctx.session.close_active_ui();
             *ctx.damage_flash = 0.0;
             ctx.game_state.start_world();
             (ctx.sync_cursor)(
                 ctx.window,
                 *ctx.game_state,
-                *ctx.inventory_open,
+                ctx.session.active_overlay,
                 ctx.last_cursor,
             );
         }
@@ -47,7 +47,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
                 (ctx.sync_cursor)(
                     ctx.window,
                     *ctx.game_state,
-                    *ctx.inventory_open,
+                    ctx.session.active_overlay,
                     ctx.last_cursor,
                 );
             }
@@ -55,19 +55,19 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
         MenuAction::RespawnPlayer => {
             if ctx.game_state.respawn() {
                 ctx.session.respawn();
-                *ctx.inventory_open = false;
+                ctx.session.close_active_ui();
                 *ctx.damage_flash = 0.0;
                 (ctx.sync_cursor)(
                     ctx.window,
                     *ctx.game_state,
-                    *ctx.inventory_open,
+                    ctx.session.active_overlay,
                     ctx.last_cursor,
                 );
             }
         }
         MenuAction::QuitToMenu => {
             if ctx.game_state.return_to_main_menu() {
-                *ctx.inventory_open = false;
+                ctx.session.close_active_ui();
                 *ctx.damage_flash = 0.0;
                 *ctx.panoramic_time = 0.0;
                 ctx.seed_field_state.is_focused = true;
@@ -85,7 +85,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
                 (ctx.sync_cursor)(
                     ctx.window,
                     *ctx.game_state,
-                    *ctx.inventory_open,
+                    ctx.session.active_overlay,
                     ctx.last_cursor,
                 );
             }

@@ -62,12 +62,14 @@ impl AppRuntime {
         let zombie_pos = Vec3::new(10.5, generator.surface_height_at(10, -8), -8.5);
 
         let mut world = WorldService::new(generator, 6);
+        let recipe_catalog = crate::infrastructure::recipe_loader::load_recipe_catalog();
         let session = WorldSession::new(
             launch_config.seed,
             spawn_pos,
             pig_pos,
             sheep_pos,
             zombie_pos,
+            recipe_catalog,
         );
 
         world.preload_around(session.player.position, 3);
@@ -95,7 +97,6 @@ impl AppRuntime {
             panoramic_time: 0.0,
             last_cursor: None,
             viewport_size: (1280.0, 720.0),
-            inventory_open: false,
             cursor_screen_pos: (640.0, 360.0),
             damage_flash: 0.0,
             debug_overlay_open: false,
