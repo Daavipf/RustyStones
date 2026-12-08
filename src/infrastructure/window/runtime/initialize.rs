@@ -95,7 +95,6 @@ impl AppRuntime {
             panoramic_time: 0.0,
             last_cursor: None,
             viewport_size: (1280.0, 720.0),
-            inventory_open: false,
             cursor_screen_pos: (640.0, 360.0),
             damage_flash: 0.0,
             debug_overlay_open: false,

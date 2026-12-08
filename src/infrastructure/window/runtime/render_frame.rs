@@ -23,7 +23,7 @@ impl AppRuntime {
         let ui_context = UiRenderContext {
             game_state: self.game_state,
             inventory: &self.session.inventory,
-            inventory_open: self.inventory_open,
+            inventory_open: self.session.is_ui_open(),
             cursor_pos: self.cursor_screen_pos,
             hud_debug_text: &self.hud_text,
             debug_info,

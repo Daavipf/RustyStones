@@ -20,7 +20,6 @@ impl AppRuntime {
             session: &mut self.session,
             launch_config: &mut self.launch_config,
             seed_field_state: &mut self.seed_field_state,
-            inventory_open: &mut self.inventory_open,
             debug_overlay_open: &mut self.debug_overlay_open,
             viewport_size: &mut self.viewport_size,
             cursor_screen_pos: &mut self.cursor_screen_pos,
@@ -35,7 +34,7 @@ impl AppRuntime {
         }
 
         if self.game_state.should_simulate_gameplay() {
-            sample_continuous_input(&self.window, self.inventory_open, &mut input);
+            sample_continuous_input(&self.window, self.session.is_ui_open(), &mut input);
         }
 
         (input, pending_menu_action)

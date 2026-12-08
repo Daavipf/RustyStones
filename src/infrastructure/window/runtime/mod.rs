@@ -39,7 +39,6 @@ pub struct AppRuntime {
     pub(super) panoramic_time: f32,
     pub(super) last_cursor: Option<(f64, f64)>,
     pub(super) viewport_size: (f32, f32),
-    pub(super) inventory_open: bool,
     pub(super) cursor_screen_pos: (f32, f32),
     pub(super) damage_flash: f32,
     pub(super) debug_overlay_open: bool,

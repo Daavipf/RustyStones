@@ -14,7 +14,6 @@ impl AppRuntime {
             game_state: &mut self.game_state,
             launch_config: &mut self.launch_config,
             seed_field_state: &mut self.seed_field_state,
-            inventory_open: &mut self.inventory_open,
             damage_flash: &mut self.damage_flash,
             panoramic_time: &mut self.panoramic_time,
             last_cursor: &mut self.last_cursor,

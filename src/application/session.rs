@@ -1,5 +1,6 @@
 use glam::{IVec3, Vec3};
 
+use crate::application::game_state::ActiveUiOverlay;
 use crate::domain::block::{BlockId, BlockInteraction};
 use crate::domain::crafting::{CraftingSession, RecipeBook};
 use crate::domain::entity::{EntityWorld, MobKind};
@@ -13,13 +14,20 @@ use crate::domain::raycast::{RayTarget, RaycastHit};
 use crate::domain::workstation::WorkstationKind;
 use crate::domain::world_time::WorldTime;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecondaryActionOutcome {
+    None,
+    OpenWorkstation(WorkstationKind),
+    PlacedBlock,
+}
+
 /// Agrupa o estado de domínio e entidades ativas de uma sessão de jogo.
 pub struct WorldSession {
     pub player: Player,
     pub spawn_pos: Vec3,
     pub inventory: Inventory,
     pub crafting: CraftingSession,
-    pub active_workstation: Option<WorkstationKind>,
+    pub active_overlay: ActiveUiOverlay,
     pub drop_world: DropWorld,
     pub entity_world: EntityWorld,
     pub game_events: EventBus,
@@ -56,7 +64,7 @@ impl WorldSession {
             spawn_pos,
             inventory,
             crafting: CraftingSession::new(WorkstationKind::PlayerInventory2x2),
-            active_workstation: None,
+            active_overlay: ActiveUiOverlay::None,
             drop_world,
             entity_world,
             game_events,
@@ -81,42 +89,109 @@ impl WorldSession {
         self.player.respawn(self.spawn_pos, &mut self.inventory);
         self.drop_world = DropWorld::new();
         self.game_events = EventBus::new();
-        self.active_workstation = None;
+        self.active_overlay = ActiveUiOverlay::None;
         self.crafting = CraftingSession::default();
     }
 
     #[inline]
     pub fn is_ui_open(&self) -> bool {
-        self.active_workstation.is_some()
+        self.active_overlay.is_open()
     }
 
-    /// Abre uma estação de trabalho (`PlayerInventory2x2` via tecla E ou `CraftingTable3x3` via bloco).
-    /// Se já houver uma UI aberta com itens na grade, devolve-os antes de reconfigurar.
+    /// Abre o inventário padrão do jogador (grade 2x2).
+    pub fn open_player_inventory(&mut self) {
+        if self.active_overlay.is_open() {
+            self.return_crafting_inputs_or_drop();
+        }
+        self.crafting = CraftingSession::new(WorkstationKind::PlayerInventory2x2);
+        self.active_overlay = ActiveUiOverlay::PlayerInventory;
+    }
+
+    /// Abre uma estação de trabalho externa (ex.: `WorkstationKind::CraftingTable3x3`).
     pub fn open_workstation(&mut self, station: WorkstationKind) {
-        if self.active_workstation.is_some() {
+        if self.active_overlay.is_open() {
             self.return_crafting_inputs_or_drop();
         }
         self.crafting = CraftingSession::new(station);
-        self.active_workstation = Some(station);
+        self.active_overlay = ActiveUiOverlay::Workstation(station);
     }
 
-    /// Alterna o inventário do jogador (`PlayerInventory2x2`): abre se fechado, fecha se qualquer UI estiver aberta.
-    pub fn toggle_player_inventory(&mut self) -> bool {
-        if self.is_ui_open() {
-            self.close_active_ui();
-            false
-        } else {
-            self.open_workstation(WorkstationKind::PlayerInventory2x2);
-            true
-        }
-    }
-
-    /// Fecha a interface ativa (tecla E ou ESC), devolvendo tanto o `cursor_stack` quanto
-    /// todos os itens remanescentes em `crafting.input_slots` ao `Inventory` (ou dropando no mundo).
+    /// Fecha qualquer overlay modal ativo (E ou ESC), devolvendo cursor e grade ao inventário.
     pub fn close_active_ui(&mut self) {
         self.return_cursor_item_or_drop();
         self.return_crafting_inputs_or_drop();
-        self.active_workstation = None;
+        self.active_overlay = ActiveUiOverlay::None;
+    }
+
+    /// Tenta posicionar o bloco selecionado na hotbar, retornando `true` se houve alteração no mundo.
+    pub fn place_selected_block<W: WorldAccess>(&mut self, world: &mut W, hit: RaycastHit) -> bool {
+        let Some(selected_stack) = self.inventory.selected_stack() else {
+            return false;
+        };
+
+        if selected_stack.item.category() != ItemCategory::Block {
+            return false;
+        }
+
+        let Some(block_to_place) = selected_stack.item.as_block() else {
+            return false;
+        };
+
+        let target = hit.block_pos + hit.face_normal;
+        let block_aabb = Aabb {
+            min: target.as_vec3(),
+            max: target.as_vec3() + Vec3::ONE,
+        };
+
+        if self.player.current_aabb().overlaps(&block_aabb) {
+            return false;
+        }
+
+        if world.set_block(target.x, target.y, target.z, block_to_place) {
+            self.inventory.consume_selected_one();
+            return true;
+        }
+
+        false
+    }
+
+    /// Ordem de precedência do clique direito:
+    /// 1. Comer (tratado continuamente em `Player::step_survival` enquanto `secondary_held` e com fome).
+    /// 2. Se `!player.is_sneaking` e o bloco mirado possui `BlockInteraction::OpenWorkstation(kind)`,
+    ///    abre a estação e retorna `SecondaryActionOutcome::OpenWorkstation(kind)`.
+    /// 3. Caso contrário, tenta posicionar o bloco selecionado na hotbar.
+    pub fn handle_secondary_action<W: WorldAccess>(
+        &mut self,
+        world: &mut W,
+        block_hit: Option<RaycastHit>,
+    ) -> SecondaryActionOutcome {
+        // 1. Se o jogador está ativamente comendo, não dispara interação nem colocação
+        if self.player.is_eating {
+            return SecondaryActionOutcome::None;
+        }
+
+        let Some(hit) = block_hit else {
+            return SecondaryActionOutcome::None;
+        };
+
+        // 2. Interação com blocos especiais quando não estiver agachado (Shift)
+        if !self.player.is_sneaking {
+            let target_block = world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
+            match target_block.interaction() {
+                BlockInteraction::OpenWorkstation(kind) => {
+                    self.open_workstation(kind);
+                    return SecondaryActionOutcome::OpenWorkstation(kind);
+                }
+                BlockInteraction::None => {}
+            }
+        }
+
+        // 3. Fallback: colocação do bloco selecionado na hotbar
+        if self.place_selected_block(world, hit) {
+            SecondaryActionOutcome::PlacedBlock
+        } else {
+            SecondaryActionOutcome::None
+        }
     }
 
     /// Devolve ao inventário o item preso no cursor (ao fechar a UI) ou o dropa no mundo se estiver cheio.
@@ -159,26 +234,6 @@ impl WorldSession {
             .handle_output_click(&mut self.inventory.cursor_stack, &book)
     }
 
-    /// Executa a ação secundária (clique direito):
-    /// 1. Se o bloco mirado possui `BlockInteraction` (e o jogador não está agachado com Shift),
-    ///    abre a estação correspondente (ex.: `CraftingTable3x3`).
-    /// 2. Caso contrário, posiciona o bloco selecionado na hotbar.
-    pub fn handle_secondary_action<W: WorldAccess>(&mut self, world: &mut W, hit: RaycastHit) {
-        let target_block = world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z);
-
-        if !self.player.is_sneaking {
-            match target_block.interaction() {
-                BlockInteraction::OpenWorkstation(station) => {
-                    self.open_workstation(station);
-                    return;
-                }
-                BlockInteraction::None => {}
-            }
-        }
-
-        self.place_selected_block(world, hit);
-    }
-
     /// Tenta quebrar o bloco na posição informada e gerar os respectivos drops no mundo.
     pub fn break_block<W: WorldAccess>(&mut self, world: &mut W, block_pos: IVec3) {
         let broken = world.get_block(block_pos.x, block_pos.y, block_pos.z);
@@ -199,36 +254,6 @@ impl WorldSession {
         {
             self.drop_world
                 .spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
-        }
-    }
-
-    /// Tenta posicionar o bloco selecionado na hotbar na face atingida pelo raycast,
-    /// verificando colisão AABB com o jogador antes de modificar o mundo.
-    pub fn place_selected_block<W: WorldAccess>(&mut self, world: &mut W, hit: RaycastHit) {
-        let Some(selected_stack) = self.inventory.selected_stack() else {
-            return;
-        };
-
-        if selected_stack.item.category() != ItemCategory::Block {
-            return;
-        }
-
-        let Some(block_to_place) = selected_stack.item.as_block() else {
-            return;
-        };
-
-        let target = hit.block_pos + hit.face_normal;
-        let block_aabb = Aabb {
-            min: target.as_vec3(),
-            max: target.as_vec3() + Vec3::ONE,
-        };
-
-        if self.player.current_aabb().overlaps(&block_aabb) {
-            return;
-        }
-
-        if world.set_block(target.x, target.y, target.z, block_to_place) {
-            self.inventory.consume_selected_one();
         }
     }
 
