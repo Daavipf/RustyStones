@@ -3,8 +3,8 @@ mod matcher;
 mod recipe;
 mod session_state;
 
-pub use catalog::DEFAULT_RECIPES;
-pub use recipe::{Ingredient, ItemTag, Recipe, RecipeOutput, RecipePattern};
+pub use catalog::RecipeCatalog;
+pub use recipe::CraftingRecipe;
 pub use session_state::CraftingSession;
 
 use crate::domain::inventory::ItemStack;
@@ -14,31 +14,26 @@ use matcher::{matches_normalized, normalize_grid};
 /// Resultado de uma consulta ao livro de receitas para a grade atual.
 #[derive(Debug, Clone)]
 pub struct CraftMatch<'a> {
-    pub recipe: &'a Recipe,
+    pub recipe: &'a CraftingRecipe,
     /// Índices na grade de entrada que devem ter 1 unidade consumida ao coletar o output.
     pub consumed_slots: Vec<usize>,
 }
 
 /// Fachada de consulta e execução de crafting desacoplada da UI e da origem dos dados.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub struct RecipeBook<'a> {
-    recipes: &'a [Recipe],
-}
-
-impl Default for RecipeBook<'static> {
-    fn default() -> Self {
-        Self::new(DEFAULT_RECIPES)
-    }
+    catalog: &'a RecipeCatalog,
 }
 
 impl<'a> RecipeBook<'a> {
-    pub const fn new(recipes: &'a [Recipe]) -> Self {
-        Self { recipes }
+    #[inline]
+    pub const fn new(catalog: &'a RecipeCatalog) -> Self {
+        Self { catalog }
     }
 
     #[inline]
-    pub const fn recipes(&self) -> &'a [Recipe] {
-        self.recipes
+    pub fn recipes(&self) -> &'a [CraftingRecipe] {
+        self.catalog.recipes()
     }
 
     /// Encontra a primeira receita compatível com a grade `(grid_width, grid_height)` e seus slots.
@@ -50,7 +45,7 @@ impl<'a> RecipeBook<'a> {
     ) -> Option<CraftMatch<'a>> {
         let norm = normalize_grid(grid_width, grid_height, slots)?;
 
-        for recipe in self.recipes {
+        for recipe in self.catalog.recipes() {
             if matches_normalized(recipe, grid_width, grid_height, &norm) {
                 return Some(CraftMatch {
                     recipe,
@@ -66,13 +61,13 @@ impl<'a> RecipeBook<'a> {
     pub fn sync_grid_output(&self, grid: &mut CraftingGridState) {
         grid.output_slot = self
             .find_match(grid.width, grid.height, &grid.input_slots)
-            .map(|m| ItemStack::new(m.recipe.output.item, m.recipe.output.count));
+            .map(|m| m.recipe.output());
     }
 
     /// Consome 1 unidade de cada slot ativo usado pela receita e retorna o `ItemStack` produzido.
     pub fn craft_once(&self, grid: &mut CraftingGridState) -> Option<ItemStack> {
         let matched = self.find_match(grid.width, grid.height, &grid.input_slots)?;
-        let produced = ItemStack::new(matched.recipe.output.item, matched.recipe.output.count);
+        let produced = matched.recipe.output();
 
         for idx in matched.consumed_slots {
             if let Some(stack) = &mut grid.input_slots[idx] {
@@ -96,9 +91,45 @@ mod tests {
     use crate::domain::inventory::ItemId;
     use crate::domain::workstation::WorkstationKind;
 
+    fn sample_catalog() -> RecipeCatalog {
+        let json = r#"{
+            "recipes": [
+                {
+                    "id": "crafting_table",
+                    "type": "shaped",
+                    "width": 2,
+                    "height": 2,
+                    "pattern": [
+                        { "block": "Wood" }, { "block": "Wood" },
+                        { "block": "Wood" }, { "block": "Wood" }
+                    ],
+                    "output": {
+                        "item": { "block": "CraftingTable" },
+                        "count": 1
+                    }
+                },
+                {
+                    "id": "sand_from_dirt_and_stone",
+                    "type": "shapeless",
+                    "ingredients": [
+                        { "block": "Dirt" },
+                        { "block": "Stone" }
+                    ],
+                    "output": {
+                        "item": { "block": "Sand" },
+                        "count": 2
+                    }
+                }
+            ]
+        }"#;
+
+        RecipeCatalog::from_json_str(json).expect("JSON de teste deve ser válido")
+    }
+
     #[test]
     fn crafting_table_matches_in_2x2_inventory() {
-        let book = RecipeBook::default();
+        let catalog = sample_catalog();
+        let book = RecipeBook::new(&catalog);
         let mut grid = CraftingGridState::from_spec(WorkstationKind::PlayerInventory2x2.spec());
         let wood = Some(ItemStack::new(ItemId::Block(BlockId::Wood), 2));
 
@@ -114,7 +145,8 @@ mod tests {
 
     #[test]
     fn crafting_table_matches_in_all_four_quadrants_of_3x3() {
-        let book = RecipeBook::default();
+        let catalog = sample_catalog();
+        let book = RecipeBook::new(&catalog);
         let wood = Some(ItemStack::new(ItemId::Block(BlockId::Wood), 1));
 
         // Os 4 deslocamentos possíveis de uma receita 2x2 dentro de uma grade 3x3
@@ -139,19 +171,15 @@ mod tests {
 
     #[test]
     fn recipe_requiring_3x3_is_rejected_in_2x2() {
-        const PATTERN_3X3: [Option<Ingredient>; 9] = [Some(Ingredient::block(BlockId::Stone)); 9];
-        const CUSTOM_RECIPES: &[Recipe] = &[Recipe {
-            id: "compressed_stone",
-            min_grid: (3, 3),
-            pattern: RecipePattern::Shaped {
-                width: 3,
-                height: 3,
-                grid: &PATTERN_3X3,
-            },
-            output: RecipeOutput::block(BlockId::Bedrock, 1),
-        }];
+        let catalog = RecipeCatalog::new(vec![CraftingRecipe::Shaped {
+            id: "compressed_stone".to_string(),
+            width: 3,
+            height: 3,
+            pattern: vec![Some(ItemId::Block(BlockId::Stone)); 9],
+            output: ItemStack::new(ItemId::Block(BlockId::Bedrock), 1),
+        }]);
 
-        let book = RecipeBook::new(CUSTOM_RECIPES);
+        let book = RecipeBook::new(&catalog);
         let mut grid_2x2 = CraftingGridState::from_spec(WorkstationKind::PlayerInventory2x2.spec());
         grid_2x2.input_slots = vec![Some(ItemStack::new(ItemId::Block(BlockId::Stone), 1)); 4];
 

@@ -2,6 +2,7 @@ use glam::{IVec3, Vec3};
 
 use crate::application::game_state::ActiveUiOverlay;
 use crate::domain::block::{BlockId, BlockInteraction};
+use crate::domain::crafting::catalog::RecipeCatalog;
 use crate::domain::crafting::{CraftingSession, RecipeBook};
 use crate::domain::entity::{EntityWorld, MobKind};
 use crate::domain::events::EventBus;
@@ -32,6 +33,7 @@ pub struct WorldSession {
     pub entity_world: EntityWorld,
     pub game_events: EventBus,
     pub world_time: WorldTime,
+    pub recipe_catalog: RecipeCatalog,
 }
 
 impl WorldSession {
@@ -42,6 +44,7 @@ impl WorldSession {
         pig_pos: Vec3,
         sheep_pos: Vec3,
         zombie_pos: Vec3,
+        recipe_catalog: RecipeCatalog,
     ) -> Self {
         let player = Player::new(spawn_pos);
 
@@ -69,6 +72,7 @@ impl WorldSession {
             entity_world,
             game_events,
             world_time,
+            recipe_catalog,
         }
     }
 
@@ -81,7 +85,8 @@ impl WorldSession {
         sheep_pos: Vec3,
         zombie_pos: Vec3,
     ) {
-        *self = Self::new(seed, spawn_pos, pig_pos, sheep_pos, zombie_pos);
+        let catalog = self.recipe_catalog.clone();
+        *self = Self::new(seed, spawn_pos, pig_pos, sheep_pos, zombie_pos, catalog);
     }
 
     /// Reinicia o jogador no ponto de spawn e limpa drops e eventos pendentes.
@@ -218,7 +223,7 @@ impl WorldSession {
 
     /// Delega clique em slot de entrada da grade de crafting e atualiza o output reativamente.
     pub fn click_crafting_input(&mut self, index: usize, right_click: bool) {
-        let book = RecipeBook::default();
+        let book = RecipeBook::new(&self.recipe_catalog);
         self.crafting.handle_input_click(
             index,
             right_click,
@@ -229,7 +234,7 @@ impl WorldSession {
 
     /// Delega clique no slot de saída da grade de crafting.
     pub fn click_crafting_output(&mut self) -> bool {
-        let book = RecipeBook::default();
+        let book = RecipeBook::new(&self.recipe_catalog);
         self.crafting
             .handle_output_click(&mut self.inventory.cursor_stack, &book)
     }

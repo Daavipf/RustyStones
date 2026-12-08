@@ -1,5 +1,46 @@
 use crate::domain::block::BlockId;
-use crate::domain::inventory::{FoodType, ItemId};
+use crate::domain::inventory::{FoodType, ItemId, ItemKind, ItemStack};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CraftingRecipe {
+    Shaped {
+        id: String,
+        width: usize,
+        height: usize,
+        pattern: Vec<Option<ItemKind>>,
+        output: ItemStack,
+    },
+    Shapeless {
+        id: String,
+        ingredients: Vec<ItemKind>,
+        output: ItemStack,
+    },
+}
+
+impl CraftingRecipe {
+    #[inline]
+    pub fn output(&self) -> ItemStack {
+        match self {
+            CraftingRecipe::Shaped { output, .. } | CraftingRecipe::Shapeless { output, .. } => {
+                *output
+            }
+        }
+    }
+
+    #[inline]
+    pub fn fits_in_grid(&self, grid_width: usize, grid_height: usize) -> bool {
+        match self {
+            CraftingRecipe::Shaped { width, height, .. } => {
+                grid_width >= *width && grid_height >= *height
+            }
+            CraftingRecipe::Shapeless { ingredients, .. } => {
+                grid_width * grid_height >= ingredients.len()
+            }
+        }
+    }
+}
 
 /// Grupos semânticos de itens (ponto de extensão para tags como `Planks`, `Logs`, `Stone`, etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -1,6 +1,7 @@
-use crate::domain::inventory::ItemStack;
+use crate::domain::inventory::{ItemId, ItemStack};
 
-use super::{Ingredient, Recipe, RecipePattern};
+use super::catalog::RecipeCatalog;
+use super::recipe::CraftingRecipe;
 
 /// Submatriz ativa recortada (bounding-box trim) a partir da grade de entrada do jogador.
 #[derive(Debug, Clone)]
@@ -12,6 +13,20 @@ pub(super) struct NormalizedGrid {
     /// Índices originais na grade de entrada correspondentes a cada célula não vazia,
     /// usados para consumir exatamente 1 unidade por ingrediente ao concluir o craft.
     pub source_indices: Vec<usize>,
+}
+
+pub fn find_matching_recipe<'a>(
+    catalog: &'a RecipeCatalog,
+    grid_w: usize,
+    grid_h: usize,
+    slots: &[Option<ItemStack>],
+) -> Option<(&'a CraftingRecipe, NormalizedGrid)> {
+    let norm = normalize_grid(grid_w, grid_h, slots)?;
+    let recipe = catalog
+        .recipes()
+        .iter()
+        .find(|recipe| matches_normalized(recipe, grid_w, grid_h, &norm))?;
+    Some((recipe, norm))
 }
 
 /// Recorta todas as linhas e colunas vazias ao redor dos itens ativos da grade `(grid_width x grid_height)`.
@@ -72,9 +87,9 @@ pub(super) fn normalize_grid(
     })
 }
 
-/// Verifica se uma `Recipe` casa exatamente com a grade normalizada.
+/// Verifica se uma `CraftingRecipe` casa exatamente com a grade normalizada.
 pub(super) fn matches_normalized(
-    recipe: &Recipe,
+    recipe: &CraftingRecipe,
     grid_width: usize,
     grid_height: usize,
     norm: &NormalizedGrid,
@@ -83,33 +98,33 @@ pub(super) fn matches_normalized(
         return false;
     }
 
-    match recipe.pattern {
-        RecipePattern::Shaped {
+    match recipe {
+        CraftingRecipe::Shaped {
             width,
             height,
-            grid,
+            pattern,
+            ..
         } => {
-            if norm.width != width || norm.height != height || grid.len() != width * height {
+            if norm.width != *width || norm.height != *height || pattern.len() != width * height {
                 return false;
             }
 
             norm.cells
                 .iter()
-                .zip(grid.iter())
+                .zip(pattern.iter())
                 .all(|(slot, expected)| match (slot, expected) {
-                    (Some(stack), Some(ing)) => ing.matches(stack.item),
+                    (Some(stack), Some(expected_item)) => stack.item == *expected_item,
                     (None, None) => true,
                     _ => false,
                 })
         }
-        RecipePattern::Shapeless { ingredients } => {
+        CraftingRecipe::Shapeless { ingredients, .. } => {
             if norm.source_indices.len() != ingredients.len() {
                 return false;
             }
 
-            // Casamento bipartido guloso/backtracking simples para até 9 slots
             let mut used = [false; 9];
-            let active_items: Vec<_> = norm
+            let active_items: Vec<ItemId> = norm
                 .cells
                 .iter()
                 .filter_map(|s| s.map(|st| st.item))
@@ -125,16 +140,16 @@ pub(super) fn matches_normalized(
 }
 
 fn match_shapeless_recursive(
-    remaining_ings: &[Ingredient],
-    items: &[crate::domain::inventory::ItemId],
+    remaining_ings: &[ItemId],
+    items: &[ItemId],
     used: &mut [bool; 9],
 ) -> bool {
-    let Some((first_ing, rest)) = remaining_ings.split_first() else {
+    let Some((&first_ing, rest)) = remaining_ings.split_first() else {
         return true;
     };
 
     for (idx, &item) in items.iter().enumerate() {
-        if !used[idx] && first_ing.matches(item) {
+        if !used[idx] && first_ing == item {
             used[idx] = true;
             if match_shapeless_recursive(rest, items, used) {
                 return true;

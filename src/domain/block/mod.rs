@@ -2,12 +2,14 @@ mod interaction;
 mod registry;
 
 pub use interaction::{BlockInteraction, WorkstationKind};
+use serde::{Deserialize, Serialize};
 
 use crate::domain::texture_atlas::BlockFace;
 use registry::BLOCK_DEFS;
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BlockId {
     Air = 0,
     Grass = 1,

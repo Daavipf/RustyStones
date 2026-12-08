@@ -1,53 +1,57 @@
-use crate::domain::block::BlockId;
-use crate::domain::inventory::FoodType;
+use super::recipe::CraftingRecipe;
+use serde::Deserialize;
 
-use super::{Ingredient, ItemTag, Recipe, RecipeOutput, RecipePattern};
+#[derive(Debug, Deserialize)]
+struct RecipeFileDto {
+    recipes: Vec<CraftingRecipe>,
+}
 
-const WOOD: Option<Ingredient> = Some(Ingredient::Tag(ItemTag::Logs));
+#[derive(Debug, Clone, Default)]
+pub struct RecipeCatalog {
+    recipes: Vec<CraftingRecipe>,
+}
 
-const CRAFTING_TABLE_PATTERN: [Option<Ingredient>; 4] = [WOOD, WOOD, WOOD, WOOD];
+impl RecipeCatalog {
+    pub fn new(recipes: Vec<CraftingRecipe>) -> Self {
+        Self { recipes }
+    }
 
-const SAND_FROM_DIRT_INGREDIENTS: [Ingredient; 2] = [
-    Ingredient::block(BlockId::Dirt),
-    Ingredient::block(BlockId::Stone),
-];
+    /// Parseia e valida um catálogo de receitas a partir de texto JSON.
+    pub fn from_json_str(json: &str) -> Result<Self, String> {
+        let dto: RecipeFileDto = serde_json::from_str(json)
+            .map_err(|e| format!("Falha ao parsear JSON de receitas: {e}"))?;
 
-const APPLE_BUNDLE_INGREDIENTS: [Ingredient; 2] = [
-    Ingredient::block(BlockId::Leaves),
-    Ingredient::food(FoodType::Apple),
-];
+        for recipe in &dto.recipes {
+            if let CraftingRecipe::Shaped {
+                id,
+                width,
+                height,
+                pattern,
+                ..
+            } = recipe
+            {
+                if *width == 0 || *height == 0 || *width > 3 || *height > 3 {
+                    return Err(format!(
+                        "Receita '{id}' possui dimensões inválidas: {width}x{height}"
+                    ));
+                }
+                if pattern.len() != width * height {
+                    return Err(format!(
+                        "Receita '{id}' espera {} slots no pattern, mas recebeu {}",
+                        width * height,
+                        pattern.len()
+                    ));
+                }
+            }
+        }
 
-/// Catálogo padrão embutido orientado a dados.
-/// Novas receitas ou arquivos externos (JSON/RON) apenas fornecem uma fatia `&[Recipe]`
-/// sem qualquer alteração no matcher ou na UI.
-pub const DEFAULT_RECIPES: &[Recipe] = &[
-    // Crafting Table (2x2 de Madeira) -> funciona tanto no inventário 2x2 quanto na bancada 3x3
-    Recipe {
-        id: "crafting_table",
-        min_grid: (2, 2),
-        pattern: RecipePattern::Shaped {
-            width: 2,
-            height: 2,
-            grid: &CRAFTING_TABLE_PATTERN,
-        },
-        output: RecipeOutput::block(BlockId::CraftingTable, 1),
-    },
-    // Receita shapeless 1x2 para síntese de Areia (Terra + Pedra em qualquer posição)
-    Recipe {
-        id: "sand_mix",
-        min_grid: (1, 1),
-        pattern: RecipePattern::Shapeless {
-            ingredients: &SAND_FROM_DIRT_INGREDIENTS,
-        },
-        output: RecipeOutput::block(BlockId::Sand, 2),
-    },
-    // Receita shapeless de multiplicação orgânica (Folhas + Maçã -> 2 Maçãs)
-    Recipe {
-        id: "apple_harvest",
-        min_grid: (1, 1),
-        pattern: RecipePattern::Shapeless {
-            ingredients: &APPLE_BUNDLE_INGREDIENTS,
-        },
-        output: RecipeOutput::new(crate::domain::inventory::ItemId::Food(FoodType::Apple), 2),
-    },
-];
+        Ok(Self {
+            recipes: dto.recipes,
+        })
+    }
+
+    #[inline]
+    pub fn recipes(&self) -> &[CraftingRecipe] {
+        &self.recipes
+    }
+}

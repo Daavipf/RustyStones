@@ -39,7 +39,10 @@ impl CraftingSession {
         let (width, height) = self.grid_dims();
         self.output_slot = recipe_book
             .find_match(width, height, &self.input_slots)
-            .map(|matched| ItemStack::new(matched.recipe.output.item, matched.recipe.output.count));
+            .map(|matched| {
+                let out = matched.recipe.output();
+                ItemStack::new(out.item, out.count)
+            });
     }
 
     /// Interação de clique em um slot da grade de entrada (`0..input_slots.len()`).
