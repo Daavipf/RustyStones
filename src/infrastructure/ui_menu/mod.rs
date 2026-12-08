@@ -2,7 +2,7 @@ pub mod inventory_layout;
 pub mod layouts;
 pub mod seed_input;
 
-pub use inventory_layout::InventoryLayout;
+pub use inventory_layout::{InventoryLayout, UiSlotTarget};
 pub use layouts::{first_clicked_action, GameOverLayout, MainMenuLayout, PauseMenuLayout};
 pub use seed_input::SeedInputFieldState;
 

@@ -104,6 +104,9 @@ impl GlRenderer {
             "cactus_side",
             "cactus_top",
             "bedrock",
+            "crafting_table_top",
+            "crafting_table_side",
+            "crafting_table_front",
         ] {
             builder.register_tile(tile, blocks_dir);
         }
@@ -121,6 +124,19 @@ impl GlRenderer {
         builder.map_face(BlockId::Cactus, BlockFace::Top, "cactus_top");
         builder.map_face(BlockId::Cactus, BlockFace::Bottom, "cactus_top");
         builder.map_all_faces(BlockId::Bedrock, "bedrock");
+        builder.map_all_faces(BlockId::CraftingTable, "crafting_table_side");
+        builder.map_face(BlockId::CraftingTable, BlockFace::Top, "crafting_table_top");
+        builder.map_face(BlockId::CraftingTable, BlockFace::Bottom, "wood_top");
+        builder.map_face(
+            BlockId::CraftingTable,
+            BlockFace::South,
+            "crafting_table_front",
+        );
+        builder.map_face(
+            BlockId::CraftingTable,
+            BlockFace::East,
+            "crafting_table_front",
+        );
 
         let atlas = builder.build(gl)?;
         let font_texture = load_bitmap_font(gl, Path::new("assets/textures/font.png"))?;

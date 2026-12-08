@@ -72,6 +72,65 @@ pub(crate) fn generate_fallback_tile(name: &str) -> RgbaImage {
                         [64, 64, 70]
                     }
                 }
+                "bedrock" => {
+                    if hash > 140 {
+                        [32, 32, 36]
+                    } else {
+                        [64, 64, 70]
+                    }
+                }
+                "crafting_table_top" => {
+                    let is_border = x == 0 || x == 15 || y == 0 || y == 15;
+                    let is_grid = (2..=13).contains(&x)
+                        && (2..=13).contains(&y)
+                        && (x == 5 || x == 10 || y == 5 || y == 10);
+                    if is_border {
+                        [96, 62, 30]
+                    } else if is_grid {
+                        [74, 46, 20]
+                    } else {
+                        [182, 140, 84]
+                    }
+                }
+                "crafting_table_side" => {
+                    let is_edge = x == 0 || x == 15;
+                    if y < 4 {
+                        if is_edge {
+                            [74, 46, 20]
+                        } else {
+                            [114, 74, 38]
+                        }
+                    } else if is_edge || y == 15 {
+                        [88, 56, 26]
+                    } else if (x == 4 || x == 11) && (6..=12).contains(&y) {
+                        [152, 156, 164]
+                    } else if x % 4 == 0 {
+                        [124, 82, 42]
+                    } else {
+                        [148, 102, 54]
+                    }
+                }
+                "crafting_table_front" => {
+                    let is_edge = x == 0 || x == 15;
+                    if y < 4 {
+                        if is_edge {
+                            [74, 46, 20]
+                        } else {
+                            [114, 74, 38]
+                        }
+                    } else if is_edge || y == 15 || x == 7 || x == 8 {
+                        [88, 56, 26]
+                    } else if (3..=5).contains(&x) && (6..=11).contains(&y) {
+                        // Cavidade escura esquerda
+                        [56, 36, 18]
+                    } else if (10..=12).contains(&x) && (6..=11).contains(&y) {
+                        // Pano/ferramenta clara na direita
+                        [186, 174, 150]
+                    } else {
+                        [148, 102, 54]
+                    }
+                }
+                _ => [200, 0, 200],
                 _ => [200, 0, 200],
             };
 

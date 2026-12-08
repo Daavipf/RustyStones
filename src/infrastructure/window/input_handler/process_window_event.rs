@@ -5,7 +5,7 @@ use super::WindowInputContext;
 use crate::application::game_state::GameState;
 use crate::domain::ports::InputState;
 use crate::infrastructure::ui_menu::{
-    GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout,
+    GameOverLayout, InventoryLayout, MainMenuLayout, MenuAction, PauseMenuLayout, UiSlotTarget,
 };
 
 /// Processa um único `WindowEvent`, atualizando o `InputState` do frame,
@@ -102,18 +102,31 @@ pub fn process_window_event(
         WindowEvent::MouseButton(button, Action::Press, _) => {
             if *ctx.game_state == GameState::Playing {
                 if ctx.session.is_ui_open() {
-                    let layout = InventoryLayout::compute(ctx.viewport_size.0, ctx.viewport_size.1);
-                    if let Some(slot_idx) =
-                        layout.slot_at(ctx.cursor_screen_pos.0, ctx.cursor_screen_pos.1)
+                    let layout = InventoryLayout::compute(
+                        ctx.viewport_size.0,
+                        ctx.viewport_size.1,
+                        ctx.session.active_overlay,
+                    );
+                    if let Some(target) =
+                        layout.hit_test(ctx.cursor_screen_pos.0, ctx.cursor_screen_pos.1)
                     {
-                        match button {
-                            MouseButton::Button1 => {
-                                ctx.session.inventory.handle_slot_click(slot_idx, false);
+                        let right_click = match button {
+                            MouseButton::Button1 => Some(false),
+                            MouseButton::Button2 => Some(true),
+                            _ => None,
+                        };
+                        if let Some(is_right) = right_click {
+                            match target {
+                                UiSlotTarget::Inventory(slot_idx) => {
+                                    ctx.session.inventory.handle_slot_click(slot_idx, is_right);
+                                }
+                                UiSlotTarget::CraftingInput(input_idx) => {
+                                    ctx.session.click_crafting_input(input_idx, is_right);
+                                }
+                                UiSlotTarget::CraftingOutput => {
+                                    ctx.session.click_crafting_output();
+                                }
                             }
-                            MouseButton::Button2 => {
-                                ctx.session.inventory.handle_slot_click(slot_idx, true);
-                            }
-                            _ => {}
                         }
                     }
                 } else if ctx.window.get_cursor_mode() != CursorMode::Disabled {

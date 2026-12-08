@@ -1,6 +1,7 @@
-use crate::application::game_state::GameState;
+use crate::application::game_state::{ActiveUiOverlay, GameState};
 use crate::application::launch_config::WorldLaunchConfig;
 use crate::domain::block::BlockId;
+use crate::domain::crafting::CraftingSession;
 use crate::domain::inventory::{FoodType, Inventory, ItemStack};
 use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
 use crate::infrastructure::texture_loader::{TextureAtlas, UiAtlas};
@@ -27,10 +28,12 @@ pub struct DebugOverlayInfo {
 pub struct UiRenderContext<'a> {
     pub game_state: GameState,
     pub inventory: &'a Inventory,
+    pub crafting: &'a CraftingSession,
+    pub active_overlay: ActiveUiOverlay,
     pub inventory_open: bool,
     pub cursor_pos: (f32, f32),
     pub hud_debug_text: &'a str,
-    pub debug_info: Option<&'a DebugOverlayInfo>, // <-- NOVO
+    pub debug_info: Option<&'a DebugOverlayInfo>,
     pub health: f32,
     pub hunger: f32,
     pub eat_progress: Option<f32>,
