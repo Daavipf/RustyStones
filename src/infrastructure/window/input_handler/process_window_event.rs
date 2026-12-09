@@ -75,6 +75,11 @@ pub fn process_window_event(
         WindowEvent::Key(Key::F3, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
             *ctx.debug_overlay_open = !*ctx.debug_overlay_open;
         }
+        WindowEvent::Key(Key::F5, _, Action::Press, _)
+            if *ctx.game_state == GameState::Playing && !ctx.session.is_ui_open() =>
+        {
+            ctx.session.player.toggle_camera_mode();
+        }
         WindowEvent::Key(key, _, Action::Press, _) if *ctx.game_state == GameState::Playing => {
             let slot = match key {
                 Key::Num1 => Some(0),

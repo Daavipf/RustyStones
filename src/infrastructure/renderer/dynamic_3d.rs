@@ -4,6 +4,7 @@ use glam::{Mat4, Quat, Vec3};
 use glow::HasContext;
 
 use crate::application::mesher::Vertex;
+use crate::domain::block::BlockId;
 use crate::domain::inventory::FoodType;
 use crate::domain::item_drop::DroppedItem;
 use crate::domain::ports::WorldAccess;
@@ -12,6 +13,61 @@ use crate::infrastructure::texture_loader::TextureAtlas;
 
 use super::extruded_item::emit_extruded_instance;
 use super::{AtmosphereParams, GlRenderer};
+
+const DEFAULT_GRASS_TINT: [f32; 3] = [0.56, 0.84, 0.34];
+const DEFAULT_FOLIAGE_TINT: [f32; 3] = [0.46, 0.74, 0.25];
+
+/// Emite um bloco 3D com as UVs de suas 6 faces e aplica o tint de bioma (grama/folhas) quando necessário.
+pub fn push_tinted_block_cube(
+    verts: &mut Vec<Vertex>,
+    atlas: &TextureAtlas,
+    block: BlockId,
+    center: Vec3,
+    rot: Quat,
+    size: Vec3,
+    hurt_flash: f32,
+    sky_light: f32,
+) {
+    let base_start = verts.len();
+    let box_uvs = BoxUvRects {
+        top: atlas.get_uv(block, BlockFace::Top),
+        bottom: atlas.get_uv(block, BlockFace::Bottom),
+        north: atlas.get_uv(block, BlockFace::South),
+        south: atlas.get_uv(block, BlockFace::North),
+        west: atlas.get_uv(block, BlockFace::West),
+        east: atlas.get_uv(block, BlockFace::East),
+    };
+    push_box_uv_cube(verts, center, rot, size, box_uvs, hurt_flash, sky_light);
+
+    match block {
+        BlockId::Leaves => {
+            for v in &mut verts[base_start..] {
+                v.tint_color = DEFAULT_FOLIAGE_TINT;
+            }
+        }
+        BlockId::Grass => {
+            for v in verts[base_start..].iter_mut().take(6) {
+                v.tint_color = DEFAULT_GRASS_TINT;
+            }
+            if let Some(ov) = atlas.get_face_overlay_uv(BlockId::Grass, BlockFace::South) {
+                let ov_start = verts.len();
+                push_box_uv_cube(
+                    verts,
+                    center,
+                    rot,
+                    size * 1.002,
+                    BoxUvRects::uniform(ov),
+                    hurt_flash,
+                    sky_light,
+                );
+                for v in &mut verts[ov_start..] {
+                    v.tint_color = DEFAULT_GRASS_TINT;
+                }
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Emite um cubo 3D rotacionado usando 3 UVs (Top/Bottom, Z-sides, X-sides) — usado em itens/blocos dropados.
 pub fn push_textured_cube(

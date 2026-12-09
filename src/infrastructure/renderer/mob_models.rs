@@ -348,7 +348,7 @@ impl GlRenderer {
         }
         let mut scratch = std::mem::take(&mut self.dynamic_3d_scratch);
 
-        for skin_key in EntitySkinKey::ALL {
+        for skin_key in EntitySkinKey::MOB_KEYS {
             let Some(texture) = self.entity_atlas.texture(skin_key) else {
                 continue;
             };

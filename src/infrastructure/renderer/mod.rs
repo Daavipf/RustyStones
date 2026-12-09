@@ -8,6 +8,7 @@ mod hud_inventory;
 mod hud_menus;
 mod hud_primitives;
 mod mob_models;
+mod player_model;
 mod shaders;
 
 pub use hud_primitives::{DebugOverlayInfo, UiRenderContext};
@@ -25,7 +26,7 @@ use crate::domain::chunk::ChunkCoord;
 use crate::domain::entity::Entity;
 use crate::domain::inventory::{FoodType, ItemStack};
 use crate::domain::item_drop::DroppedItem;
-use crate::domain::player::Player;
+use crate::domain::player::{CameraMode, Player};
 use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::BlockFace;
 use crate::infrastructure::texture_loader::{
@@ -299,13 +300,25 @@ impl GlRenderer {
         if ui.game_state != GameState::MainMenu {
             self.render_drops(gl, mvp, drops, world, atmosphere);
             self.render_entities(gl, mvp, entities, world, atmosphere);
+            if player.camera_mode == CameraMode::ThirdPerson {
+                self.render_player_third_person(gl, mvp, player, held_stack, world, atmosphere);
+            }
         }
 
         if ui.game_state.should_render_gameplay_hud() {
             if let Some(pos) = selected_block {
                 self.draw_selection_wireframe(gl, mvp, pos);
             }
-            self.render_first_person_hand(gl, viewport_size, player, held_stack, world, atmosphere);
+            if player.camera_mode == CameraMode::FirstPerson {
+                self.render_first_person_hand(
+                    gl,
+                    viewport_size,
+                    player,
+                    held_stack,
+                    world,
+                    atmosphere,
+                );
+            }
         }
 
         self.render_2d_overlay(gl, viewport_size.0, viewport_size.1, ui);

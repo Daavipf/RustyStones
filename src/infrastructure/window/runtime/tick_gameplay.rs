@@ -80,7 +80,7 @@ impl AppRuntime {
 
         let (block_hit, ray_target) = if !self.session.is_ui_open() {
             raycast_target(
-                self.session.player.eye_position(),
+                self.session.player.raycast_origin(),
                 self.session.player.look_direction(),
                 6.0,
                 3.8,
@@ -92,6 +92,7 @@ impl AppRuntime {
         };
 
         if input.primary_action {
+            self.session.player.trigger_arm_swing();
             self.session
                 .handle_primary_action(&mut self.world, ray_target);
         } else if input.secondary_action {
@@ -107,7 +108,10 @@ impl AppRuntime {
                         &mut self.last_cursor,
                     );
                 }
-                SecondaryActionOutcome::PlacedBlock | SecondaryActionOutcome::None => {}
+                SecondaryActionOutcome::PlacedBlock => {
+                    self.session.player.trigger_arm_swing();
+                }
+                SecondaryActionOutcome::None => {}
             }
         }
 
