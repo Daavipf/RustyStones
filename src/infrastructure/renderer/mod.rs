@@ -8,14 +8,17 @@ mod hud_inventory;
 mod hud_menus;
 mod hud_primitives;
 mod mob_models;
+mod player_model;
 mod shaders;
+mod sky_pass;
 
 pub use hud_primitives::{DebugOverlayInfo, UiRenderContext};
+pub use sky_pass::SkyParams;
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use glam::{IVec3, Mat4, Vec3};
+use glam::{IVec3, Mat3, Mat4, Vec3};
 use glow::HasContext;
 
 use crate::application::game_state::GameState;
@@ -25,7 +28,7 @@ use crate::domain::chunk::ChunkCoord;
 use crate::domain::entity::Entity;
 use crate::domain::inventory::{FoodType, ItemStack};
 use crate::domain::item_drop::DroppedItem;
-use crate::domain::player::Player;
+use crate::domain::player::{CameraMode, Player};
 use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::BlockFace;
 use crate::infrastructure::texture_loader::{
@@ -42,6 +45,15 @@ use shaders::{
     FRAGMENT_SHADER, HUD_FRAGMENT_SHADER, HUD_VERTEX_SHADER, LINE_FRAGMENT_SHADER,
     LINE_VERTEX_SHADER, VERTEX_SHADER,
 };
+use sky_pass::SkyPass;
+
+/// Matrizes e posição da câmera para o frame atual.
+#[derive(Debug, Clone, Copy)]
+pub struct CameraMatrices {
+    pub mvp: Mat4,
+    pub sky_vp: Mat4,
+    pub camera_pos: Vec3,
+}
 
 /// Parâmetros atmosféricos calculados pelo `WorldTime` e enviados aos shaders 3D.
 #[derive(Debug, Clone, Copy)]
@@ -92,6 +104,7 @@ pub struct GlRenderer {
     hud_scratch: Vec<HudVertex>,
     dynamic_3d_scratch: Vec<Vertex>,
     food_meshes: HashMap<FoodType, Vec<Vertex>>,
+    sky_pass: SkyPass,
 }
 
 impl GlRenderer {
@@ -217,6 +230,8 @@ impl GlRenderer {
         configure_hud_attribs(gl);
         gl.bind_vertex_array(None);
 
+        let sky_pass = SkyPass::new(gl)?;
+
         Ok(Self {
             program,
             u_mvp_loc,
@@ -245,15 +260,16 @@ impl GlRenderer {
             hud_scratch: Vec::with_capacity(2048),
             dynamic_3d_scratch: Vec::with_capacity(2048),
             food_meshes,
+            sky_pass,
         })
     }
 
-    pub fn panoramic_mvp(
+    pub fn panoramic_camera(
         spawn_focus: Vec3,
         orbit_time: f32,
         aspect_ratio: f32,
         fov_radians: f32,
-    ) -> Mat4 {
+    ) -> CameraMatrices {
         let angle = orbit_time * 0.16;
         let radius = 26.0;
         let height_offset = 14.0 + (orbit_time * 0.25).sin() * 2.5;
@@ -264,7 +280,12 @@ impl GlRenderer {
         );
         let view = Mat4::look_at_rh(eye, spawn_focus + Vec3::new(0.0, 2.0, 0.0), Vec3::Y);
         let proj = Mat4::perspective_rh_gl(fov_radians, aspect_ratio.max(0.1), 0.1, 250.0);
-        proj * view
+        let sky_vp = proj * Mat4::from_mat3(Mat3::from_mat4(view));
+        CameraMatrices {
+            mvp: proj * view,
+            sky_vp,
+            camera_pos: eye,
+        }
     }
 
     pub(super) fn food_extruded_mesh(&mut self, food: FoodType) -> Vec<Vertex> {
@@ -279,7 +300,7 @@ impl GlRenderer {
     pub unsafe fn render(
         &mut self,
         gl: &glow::Context,
-        mvp: Mat4,
+        camera: CameraMatrices,
         selected_block: Option<IVec3>,
         viewport_size: (f32, f32),
         drops: &[DroppedItem],
@@ -288,24 +309,49 @@ impl GlRenderer {
         held_stack: Option<ItemStack>,
         world: &impl WorldAccess,
         atmosphere: AtmosphereParams,
+        sky: SkyParams,
         ui: &UiRenderContext<'_>,
     ) {
         let horizon_clear = atmosphere.fog_color.lerp(atmosphere.sky_color, 0.45);
         gl.clear_color(horizon_clear.x, horizon_clear.y, horizon_clear.z, 1.0);
         gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
-        self.draw_chunks(gl, mvp, atmosphere);
+        self.sky_pass.draw_sky_and_celestials(gl, sky, atmosphere);
+        self.draw_chunks(gl, camera.mvp, atmosphere);
 
         if ui.game_state != GameState::MainMenu {
-            self.render_drops(gl, mvp, drops, world, atmosphere);
-            self.render_entities(gl, mvp, entities, world, atmosphere);
+            self.render_drops(gl, camera.mvp, drops, world, atmosphere);
+            self.render_entities(gl, camera.mvp, entities, world, atmosphere);
+            if player.camera_mode == CameraMode::ThirdPerson {
+                self.render_player_third_person(
+                    gl,
+                    camera.mvp,
+                    player,
+                    held_stack,
+                    world,
+                    atmosphere,
+                );
+            }
         }
 
         if ui.game_state.should_render_gameplay_hud() {
             if let Some(pos) = selected_block {
-                self.draw_selection_wireframe(gl, mvp, pos);
+                self.draw_selection_wireframe(gl, camera.mvp, pos);
             }
-            self.render_first_person_hand(gl, viewport_size, player, held_stack, world, atmosphere);
+        }
+
+        self.sky_pass.draw_clouds(gl, camera.mvp, sky, atmosphere);
+
+        if ui.game_state.should_render_gameplay_hud() && player.camera_mode == CameraMode::FirstPerson
+        {
+            self.render_first_person_hand(
+                gl,
+                viewport_size,
+                player,
+                held_stack,
+                world,
+                atmosphere,
+            );
         }
 
         self.render_2d_overlay(gl, viewport_size.0, viewport_size.1, ui);

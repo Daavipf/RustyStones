@@ -111,6 +111,87 @@ pub(super) fn generate_entity_fallback_skin(key: EntitySkinKey) -> RgbaImage {
             fill_box_region(&mut img, 40, 16, 4, 12, 4, zombie_skin, zombie_skin_dark);
             fill_box_region(&mut img, 32, 48, 4, 12, 4, zombie_skin, zombie_skin_dark);
         }
+        EntitySkinKey::Player => {
+            let skin = Rgba([214, 164, 128, 255]);
+            let skin_shade = Rgba([186, 136, 102, 255]);
+            let hair = Rgba([68, 44, 28, 255]);
+            let hair_dark = Rgba([52, 33, 20, 255]);
+            let eye_white = Rgba([248, 248, 250, 255]);
+            let eye_iris = Rgba([56, 98, 178, 255]);
+            let mouth = Rgba([150, 92, 68, 255]);
+            let beard = Rgba([106, 70, 48, 255]);
+
+            let shirt = Rgba([42, 152, 158, 255]);
+            let shirt_shade = Rgba([30, 118, 124, 255]);
+            let shirt_collar = Rgba([32, 132, 138, 255]);
+
+            let pants = Rgba([58, 66, 142, 255]);
+            let pants_shade = Rgba([42, 48, 112, 255]);
+            let shoe = Rgba([72, 72, 76, 255]);
+            let shoe_sole = Rgba([46, 46, 50, 255]);
+
+            // 1. Cabeça (0, 0) - 8x8x8
+            fill_box_region(&mut img, 0, 0, 8, 8, 8, skin, skin_shade);
+            // Topo do cabelo e parte traseira/laterais superiores
+            fill_rect(&mut img, 8, 0, 8, 8, hair); // Top
+            fill_rect(&mut img, 0, 8, 8, 3, hair); // Right side top
+            fill_rect(&mut img, 16, 8, 8, 3, hair); // Left side top
+            fill_rect(&mut img, 24, 8, 8, 7, hair_dark); // Back of head
+            // Franja na face frontal (x: 8..16, y: 8..16)
+            fill_rect(&mut img, 8, 8, 8, 2, hair);
+            img.put_pixel(8, 10, hair);
+            img.put_pixel(15, 10, hair);
+            // Olhos (y=12)
+            img.put_pixel(9, 12, eye_white);
+            img.put_pixel(10, 12, eye_iris);
+            img.put_pixel(13, 12, eye_iris);
+            img.put_pixel(14, 12, eye_white);
+            // Nariz e boca/barba
+            fill_rect(&mut img, 11, 13, 2, 1, skin_shade);
+            fill_rect(&mut img, 10, 14, 4, 2, beard);
+            fill_rect(&mut img, 11, 14, 2, 1, mouth);
+
+            // Overlay da cabeça (Hat 32, 0) - franja 3D sutil
+            fill_rect(&mut img, 40, 8, 8, 1, hair_dark);
+            img.put_pixel(41, 9, hair);
+            img.put_pixel(46, 9, hair);
+
+            // 2. Tronco (16, 16) - 8x12x4
+            fill_box_region(&mut img, 16, 16, 8, 12, 4, shirt, shirt_shade);
+            // Gola em V na frente (x: 20..28, y: 20..32)
+            fill_rect(&mut img, 22, 20, 4, 1, skin);
+            fill_rect(&mut img, 23, 21, 2, 1, skin);
+            // Barra da camisa / cinto
+            fill_rect(&mut img, 16, 30, 24, 2, shirt_shade);
+
+            // Overlay do tronco (Jacket 16, 32) - detalhes de colarinho e barra
+            fill_rect(&mut img, 21, 36, 1, 2, shirt_collar);
+            fill_rect(&mut img, 26, 36, 1, 2, shirt_collar);
+            fill_rect(&mut img, 20, 46, 8, 1, shirt_shade);
+
+            // 3. Braço Direito (40, 16) - 4x12x4 e Braço Esquerdo (32, 48) - 4x12x4
+            for (ax, ay) in [(40, 16), (32, 48)] {
+                fill_box_region(&mut img, ax, ay, 4, 12, 4, skin, skin_shade);
+                // Manga da camisa nos 4 pixels superiores do braço
+                fill_rect(&mut img, ax + 4, ay, 4, 4, shirt);
+                fill_rect(&mut img, ax, ay + 4, 16, 4, shirt);
+                fill_rect(&mut img, ax, ay + 7, 16, 1, shirt_shade);
+            }
+            // Punho sutil na camada overlay da manga direita (40, 32) e esquerda (48, 48)
+            fill_rect(&mut img, 40, 40, 16, 1, shirt_collar);
+            fill_rect(&mut img, 48, 56, 16, 1, shirt_collar);
+
+            // 4. Perna Direita (0, 16) - 4x12x4 e Perna Esquerda (16, 48) - 4x12x4
+            for (lx, ly) in [(0, 16), (16, 48)] {
+                fill_box_region(&mut img, lx, ly, 4, 12, 4, pants, pants_shade);
+                // Tênis/botas nos 2 pixels inferiores + sola
+                fill_rect(&mut img, lx, ly + 14, 16, 2, shoe);
+                fill_rect(&mut img, lx + 8, ly, 4, 4, shoe_sole);
+            }
+            // Dobra da barra da calça na camada overlay (0, 32) e (0, 48)
+            fill_rect(&mut img, 0, 45, 16, 1, pants_shade);
+            fill_rect(&mut img, 0, 61, 16, 1, pants_shade);
+        }
     }
 
     img

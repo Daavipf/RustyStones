@@ -1,12 +1,12 @@
-use glam::{IVec3, Mat4};
+use glam::IVec3;
 use glfw::Context;
 
 use super::AppRuntime;
 use crate::application::game_state::GameState;
-use crate::infrastructure::renderer::{AtmosphereParams, UiRenderContext};
+use crate::infrastructure::renderer::{AtmosphereParams, CameraMatrices, SkyParams, UiRenderContext};
 
 impl AppRuntime {
-    pub(super) fn render_frame(&mut self, mvp: Mat4, selected_block: Option<IVec3>) {
+    pub(super) fn render_frame(&mut self, camera: CameraMatrices, selected_block: Option<IVec3>) {
         let debug_info = if self.debug_overlay_open && self.game_state == GameState::Playing {
             Some(&self.debug_info)
         } else {
@@ -18,6 +18,18 @@ impl AppRuntime {
             daylight: wt.sun_intensity(),
             sky_color: wt.sky_color(),
             fog_color: wt.fog_color(),
+        };
+        let sky = SkyParams {
+            sky_vp: camera.sky_vp,
+            camera_pos: camera.camera_pos,
+            sun_angle: wt.sun_angle(),
+            sun_dir: wt.sun_direction(),
+            day_count: wt.day_count(),
+            continuous_seconds: if self.game_state == GameState::MainMenu {
+                self.panoramic_time as f64
+            } else {
+                wt.continuous_seconds()
+            },
         };
 
         let ui_context = UiRenderContext {
@@ -40,7 +52,7 @@ impl AppRuntime {
         unsafe {
             self.renderer.render(
                 &self.gl,
-                mvp,
+                camera,
                 selected_block,
                 self.viewport_size,
                 &self.session.drop_world.drops,
@@ -49,6 +61,7 @@ impl AppRuntime {
                 self.session.inventory.selected_stack(),
                 &self.world,
                 atmosphere,
+                sky,
                 &ui_context,
             );
         }

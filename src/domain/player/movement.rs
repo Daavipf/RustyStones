@@ -2,7 +2,11 @@ use super::super::events::EventBus;
 use super::super::health::DamageSource;
 use super::super::physics::Aabb;
 use super::super::ports::{InputState, WorldAccess};
-use super::{Player, PLAYER_WIDTH, SNEAK_EYE_HEIGHT, SNEAK_HEIGHT, STAND_EYE_HEIGHT, STAND_HEIGHT};
+use super::super::raycast::raycast_voxel;
+use super::{
+    CameraMode, Player, PLAYER_WIDTH, SNEAK_EYE_HEIGHT, SNEAK_HEIGHT, STAND_EYE_HEIGHT,
+    STAND_HEIGHT, THIRD_PERSON_DISTANCE, THIRD_PERSON_MIN_DISTANCE,
+};
 use glam::Vec3;
 
 const WALK_SPEED: f32 = 4.317;
@@ -10,6 +14,13 @@ const SPRINT_SPEED: f32 = 5.612;
 const SNEAK_SPEED: f32 = 1.3;
 const GRAVITY: f32 = 28.0;
 const JUMP_VELOCITY: f32 = 8.4;
+
+#[inline]
+fn lerp_angle(current: f32, target: f32, factor: f32) -> f32 {
+    let diff = (target - current + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    current + diff * factor.clamp(0.0, 1.0)
+}
 
 impl Player {
     pub(super) fn step_movement(
@@ -21,14 +32,23 @@ impl Player {
     ) -> f32 {
         let sensitivity = 0.0022;
         self.yaw += input.mouse_delta_x * sensitivity;
-        self.pitch = (self.pitch - input.mouse_delta_y * sensitivity)
-            .clamp(-89.9_f32.to_radians(), 89.9_f32.to_radians());
+        let max_pitch = match self.camera_mode {
+            CameraMode::FirstPerson => 89.9_f32.to_radians(),
+            CameraMode::ThirdPerson => 80.0_f32.to_radians(),
+        };
+        self.pitch = (self.pitch - input.mouse_delta_y * sensitivity).clamp(-max_pitch, max_pitch);
 
-        // Só permite correr se tiver mais de 6.0 de fome (3 pernis), como no Minecraft
+        // Só permite correr se tiver mais de 6.0 de fome (3 pernis), como no Minecraft.
+        // Em 3ª pessoa moderna, o personagem gira na direção do movimento e pode correr em qualquer direção.
         self.is_sneaking = input.sneak;
-        if input.sprint && input.forward > 0.0 && !self.is_sneaking && self.hunger > 6.0 {
+        let has_move_input = input.forward.abs() > 1e-4 || input.right.abs() > 1e-4;
+        let can_sprint_dir = match self.camera_mode {
+            CameraMode::FirstPerson => input.forward > 0.0,
+            CameraMode::ThirdPerson => has_move_input,
+        };
+        if input.sprint && can_sprint_dir && !self.is_sneaking && self.hunger > 6.0 {
             self.is_sprinting = true;
-        } else if input.forward <= 0.0 || self.is_sneaking || self.hunger <= 6.0 {
+        } else if !can_sprint_dir || self.is_sneaking || self.hunger <= 6.0 {
             self.is_sprinting = false;
         }
 
@@ -50,6 +70,20 @@ impl Player {
         let mut wish_dir = forward_dir * input.forward + right_dir * input.right;
         if wish_dir.length_squared() > 0.0 {
             wish_dir = wish_dir.normalize();
+        }
+
+        // Em 1ª pessoa o corpo acompanha a câmera; em 3ª pessoa moderna, o corpo é independente
+        // da direção da câmera: não gira ao orbitar parado e orienta-se suavemente pela direção de movimento.
+        match self.camera_mode {
+            CameraMode::FirstPerson => {
+                self.body_yaw = self.yaw;
+            }
+            CameraMode::ThirdPerson => {
+                if wish_dir.length_squared() > 1e-4 {
+                    let target_body_yaw = wish_dir.z.atan2(wish_dir.x);
+                    self.body_yaw = lerp_angle(self.body_yaw, target_body_yaw, (14.0 * dt).min(1.0));
+                }
+            }
         }
 
         let accel = if self.on_ground { 50.0 } else { 12.0 };
@@ -85,7 +119,7 @@ impl Player {
         };
 
         let mut dx = self.velocity.x * dt;
-        let mut dy = self.velocity.y * dt;
+        let dy = self.velocity.y * dt;
         let mut dz = self.velocity.z * dt;
 
         // Prevenção de queda na borda ao agachar
@@ -159,6 +193,41 @@ impl Player {
             STAND_EYE_HEIGHT
         };
         self.current_eye_height += (target_eye - self.current_eye_height) * (15.0 * dt).min(1.0);
+
+        // Atualiza fase e intensidade da animação de caminhada/idle/braço
+        self.anim_time += dt;
+        if self.arm_swing_timer > 0.0 {
+            self.arm_swing_timer = (self.arm_swing_timer - dt).max(0.0);
+        }
+
+        let post_horiz_speed = Vec3::new(self.velocity.x, 0.0, self.velocity.z).length();
+        if post_horiz_speed > 0.15 {
+            self.walk_anim_phase += post_horiz_speed * dt * 2.6;
+            let target_amt = (post_horiz_speed / WALK_SPEED).clamp(0.0, 1.25);
+            self.walk_anim_amount += (target_amt - self.walk_anim_amount) * (14.0 * dt).min(1.0);
+        } else {
+            self.walk_anim_amount += (0.0 - self.walk_anim_amount) * (12.0 * dt).min(1.0);
+        }
+
+        // Resolução de colisão da câmera orbital em 3ª pessoa (Spring Arm via Voxel DDA)
+        if self.camera_mode == CameraMode::ThirdPerson {
+            let pivot = self.third_person_pivot();
+            let back_dir = -self.look_direction();
+            let desired_dist = if let Some(hit) =
+                raycast_voxel(pivot, back_dir, THIRD_PERSON_DISTANCE + 0.35, world)
+            {
+                (hit.distance - 0.25).clamp(THIRD_PERSON_MIN_DISTANCE, THIRD_PERSON_DISTANCE)
+            } else {
+                THIRD_PERSON_DISTANCE
+            };
+
+            if desired_dist < self.camera_distance {
+                self.camera_distance = desired_dist;
+            } else {
+                self.camera_distance +=
+                    (desired_dist - self.camera_distance) * (10.0 * dt).min(1.0);
+            }
+        }
 
         hitbox_height
     }

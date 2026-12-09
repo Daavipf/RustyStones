@@ -9,7 +9,7 @@ mod ui_fallbacks;
 
 pub use bitmap_font::load_bitmap_font;
 pub use block_atlas::{AtlasBuilder, TextureAtlas};
-pub use entity_atlas::{EntitySkinKey, EntityTextureAtlas};
+pub use entity_atlas::{EntitySkinKey, EntityTextureAtlas, PlayerSkinSpec};
 pub use ui_atlas::UiAtlas;
 
 use glow::HasContext;

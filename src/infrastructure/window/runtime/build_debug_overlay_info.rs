@@ -1,5 +1,6 @@
 use super::AppRuntime;
 use crate::domain::chunk::{CHUNK_DEPTH, CHUNK_WIDTH};
+use crate::domain::player::CameraMode;
 use crate::domain::ports::WorldAccess;
 use crate::domain::raycast::RaycastHit;
 use crate::infrastructure::renderer::DebugOverlayInfo;
@@ -44,11 +45,16 @@ impl AppRuntime {
         let global_sky = wt.sky_light_level();
         let effective_sky = ((eye_sky as f32) * (global_sky as f32 / 15.0)).round() as u8;
 
+        let camera_label = match self.session.player.camera_mode {
+            CameraMode::FirstPerson => "1a Pessoa",
+            CameraMode::ThirdPerson => "3a Pessoa (Orbital)",
+        };
+
         let left_lines = vec![
             "Rusty Stones (Pure Rust / OpenGL 3.3)".to_string(),
             format!(
-                "{:.0} fps | Estado: {:?}",
-                self.current_fps, self.game_state
+                "{:.0} fps | Estado: {:?} | Camera: {}",
+                self.current_fps, self.game_state, camera_label
             ),
             String::new(),
             format!("XYZ: {:.3} / {:.5} / {:.3}", pos.x, pos.y, pos.z),
