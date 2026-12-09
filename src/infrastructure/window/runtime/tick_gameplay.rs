@@ -93,8 +93,7 @@ impl AppRuntime {
 
         if input.primary_action {
             self.session.player.trigger_arm_swing();
-            self.session
-                .handle_primary_action(&mut self.world, ray_target);
+            self.session.handle_primary_action(ray_target);
         } else if input.secondary_action {
             match self
                 .session
@@ -113,6 +112,18 @@ impl AppRuntime {
                 }
                 SecondaryActionOutcome::None => {}
             }
+        }
+
+        // Quebra progressiva: o clique inicial (`primary_action`) também conta como "segurando"
+        // para que blocos de dureza 0 quebrem mesmo num toque mais curto que um frame.
+        let mining = self.session.update_block_breaking(
+            &mut self.world,
+            dt,
+            input.primary_held || input.primary_action,
+            ray_target,
+        );
+        if mining && self.session.player.arm_swing_timer <= 0.0 {
+            self.session.player.trigger_arm_swing();
         }
 
         if self.debug_overlay_open {

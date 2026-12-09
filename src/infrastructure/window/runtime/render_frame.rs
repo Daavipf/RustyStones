@@ -3,7 +3,9 @@ use glfw::Context;
 
 use super::AppRuntime;
 use crate::application::game_state::GameState;
-use crate::infrastructure::renderer::{AtmosphereParams, CameraMatrices, SkyParams, UiRenderContext};
+use crate::infrastructure::renderer::{
+    AtmosphereParams, CameraMatrices, SkyParams, UiRenderContext,
+};
 
 impl AppRuntime {
     pub(super) fn render_frame(&mut self, camera: CameraMatrices, selected_block: Option<IVec3>) {
@@ -54,6 +56,7 @@ impl AppRuntime {
                 &self.gl,
                 camera,
                 selected_block,
+                self.session.block_breaker.view(),
                 self.viewport_size,
                 &self.session.drop_world.drops,
                 &self.session.entity_world.entities,

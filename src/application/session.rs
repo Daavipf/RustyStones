@@ -2,6 +2,7 @@ use glam::{IVec3, Vec3};
 
 use crate::application::game_state::ActiveUiOverlay;
 use crate::domain::block::{BlockId, BlockInteraction};
+use crate::domain::block_breaking::{BlockBreaker, BreakOutcome};
 use crate::domain::crafting::catalog::RecipeCatalog;
 use crate::domain::crafting::{CraftingSession, RecipeBook};
 use crate::domain::entity::{EntityWorld, MobKind};
@@ -29,6 +30,8 @@ pub struct WorldSession {
     pub inventory: Inventory,
     pub crafting: CraftingSession,
     pub active_overlay: ActiveUiOverlay,
+    /// Estado da quebra progressiva do bloco mirado (botão esquerdo mantido).
+    pub block_breaker: BlockBreaker,
     pub drop_world: DropWorld,
     pub entity_world: EntityWorld,
     pub game_events: EventBus,
@@ -68,6 +71,7 @@ impl WorldSession {
             inventory,
             crafting: CraftingSession::new(WorkstationKind::PlayerInventory2x2),
             active_overlay: ActiveUiOverlay::None,
+            block_breaker: BlockBreaker::new(),
             drop_world,
             entity_world,
             game_events,
@@ -96,6 +100,7 @@ impl WorldSession {
         self.game_events = EventBus::new();
         self.active_overlay = ActiveUiOverlay::None;
         self.crafting = CraftingSession::default();
+        self.block_breaker.reset();
     }
 
     #[inline]
@@ -262,25 +267,46 @@ impl WorldSession {
         }
     }
 
-    /// Executa a ação primária (clique esquerdo): ataca entidade ou quebra bloco atingido.
-    pub fn handle_primary_action<W: WorldAccess>(
+    /// Executa a ação primária de disparo único (clique esquerdo): ataca a entidade mirada.
+    ///
+    /// Blocos **não** são mais quebrados aqui: a quebra é progressiva e acontece em
+    /// `update_block_breaking` enquanto o botão permanece pressionado.
+    pub fn handle_primary_action(&mut self, ray_target: Option<RayTarget>) {
+        if let Some(RayTarget::Entity(ent_hit)) = ray_target {
+            let weapon_damage = self.inventory.held_attack_damage();
+            self.entity_world
+                .damage_entity(ent_hit.entity_id, weapon_damage, self.player.position);
+        }
+    }
+
+    /// Avança a quebra progressiva do bloco mirado.
+    ///
+    /// Deve ser chamado **todo frame** em `Playing` (inclusive com o botão solto) para que o
+    /// progresso seja descartado ao soltar o botão, trocar de alvo ou abrir uma UI.
+    /// Retorna `true` enquanto o jogador está ativamente minerando (usado para animar o braço).
+    pub fn update_block_breaking<W: WorldAccess>(
         &mut self,
         world: &mut W,
+        dt: f32,
+        holding: bool,
         ray_target: Option<RayTarget>,
-    ) {
-        match ray_target {
-            Some(RayTarget::Entity(ent_hit)) => {
-                let weapon_damage = self.inventory.held_attack_damage();
-                self.entity_world.damage_entity(
-                    ent_hit.entity_id,
-                    weapon_damage,
-                    self.player.position,
-                );
+    ) -> bool {
+        let holding = holding && !self.is_ui_open();
+        let target = match ray_target {
+            Some(RayTarget::Block(hit)) => Some((
+                hit.block_pos,
+                world.get_block(hit.block_pos.x, hit.block_pos.y, hit.block_pos.z),
+            )),
+            _ => None,
+        };
+
+        match self.block_breaker.update(dt, holding, target) {
+            BreakOutcome::Idle => false,
+            BreakOutcome::Progressing => true,
+            BreakOutcome::Broken(pos) => {
+                self.break_block(world, pos);
+                true
             }
-            Some(RayTarget::Block(hit)) => {
-                self.break_block(world, hit.block_pos);
-            }
-            None => {}
         }
     }
 }

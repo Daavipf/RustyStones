@@ -1,3 +1,4 @@
+mod break_overlay;
 mod chunk_pass;
 mod dynamic_3d;
 mod extruded_item;
@@ -35,6 +36,7 @@ use crate::infrastructure::texture_loader::{
     load_bitmap_font, AtlasBuilder, EntityTextureAtlas, TextureAtlas, UiAtlas,
 };
 
+use break_overlay::BreakOverlay;
 use gl_utils::{
     configure_hud_attribs, configure_vertex_attribs, create_selection_box, link_program, GpuMesh,
 };
@@ -105,6 +107,7 @@ pub struct GlRenderer {
     dynamic_3d_scratch: Vec<Vertex>,
     food_meshes: HashMap<FoodType, Vec<Vertex>>,
     sky_pass: SkyPass,
+    break_overlay: BreakOverlay,
 }
 
 impl GlRenderer {
@@ -231,6 +234,7 @@ impl GlRenderer {
         gl.bind_vertex_array(None);
 
         let sky_pass = SkyPass::new(gl)?;
+        let break_overlay = BreakOverlay::new(gl)?;
 
         Ok(Self {
             program,
@@ -261,6 +265,7 @@ impl GlRenderer {
             dynamic_3d_scratch: Vec::with_capacity(2048),
             food_meshes,
             sky_pass,
+            break_overlay,
         })
     }
 
@@ -302,6 +307,7 @@ impl GlRenderer {
         gl: &glow::Context,
         camera: CameraMatrices,
         selected_block: Option<IVec3>,
+        breaking: Option<(IVec3, f32)>,
         viewport_size: (f32, f32),
         drops: &[DroppedItem],
         entities: &[Entity],
@@ -324,12 +330,7 @@ impl GlRenderer {
             self.render_entities(gl, camera.mvp, entities, world, atmosphere);
             if player.camera_mode == CameraMode::ThirdPerson {
                 self.render_player_third_person(
-                    gl,
-                    camera.mvp,
-                    player,
-                    held_stack,
-                    world,
-                    atmosphere,
+                    gl, camera.mvp, player, held_stack, world, atmosphere,
                 );
             }
         }
@@ -338,20 +339,17 @@ impl GlRenderer {
             if let Some(pos) = selected_block {
                 self.draw_selection_wireframe(gl, camera.mvp, pos);
             }
+            if let Some((pos, progress)) = breaking {
+                self.break_overlay.draw(gl, camera.mvp, pos, progress);
+            }
         }
 
         self.sky_pass.draw_clouds(gl, camera.mvp, sky, atmosphere);
 
-        if ui.game_state.should_render_gameplay_hud() && player.camera_mode == CameraMode::FirstPerson
+        if ui.game_state.should_render_gameplay_hud()
+            && player.camera_mode == CameraMode::FirstPerson
         {
-            self.render_first_person_hand(
-                gl,
-                viewport_size,
-                player,
-                held_stack,
-                world,
-                atmosphere,
-            );
+            self.render_first_person_hand(gl, viewport_size, player, held_stack, world, atmosphere);
         }
 
         self.render_2d_overlay(gl, viewport_size.0, viewport_size.1, ui);

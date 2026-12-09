@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use crate::domain::texture_atlas::BlockFace;
 use registry::BLOCK_DEFS;
 
+/// Multiplicador de tempo de quebra com a mão vazia (ainda não há ferramentas).
+/// `tempo_de_quebra = hardness * multiplicador`. Ferramentas futuras passam um
+/// multiplicador menor via `BlockId::break_time_with_multiplier`.
+pub const HAND_BREAK_MULTIPLIER: f32 = 1.5;
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +91,9 @@ pub struct BlockDefinition {
     pub solid: bool,
     pub render_layer: BlockRenderLayer,
     pub breakable: bool,
+    /// Dureza no padrão Minecraft (grama 0.6, pedra 1.5...). `< 0.0` = inquebrável.
+    /// Define quanto tempo (em segundos) o jogador precisa manter o botão pressionado.
+    pub hardness: f32,
     pub light_opacity: u8,
     pub contact_damage: f32,
     pub damage_interval: f32,
@@ -131,6 +139,29 @@ impl BlockId {
     #[inline]
     pub const fn is_breakable(self) -> bool {
         self.def().breakable
+    }
+
+    /// Dureza bruta do bloco (`< 0.0` = inquebrável).
+    #[inline]
+    pub const fn hardness(self) -> f32 {
+        self.def().hardness
+    }
+
+    /// Tempo (s) para quebrar com a mão vazia. `None` se o bloco for inquebrável.
+    #[inline]
+    pub fn break_time(self) -> Option<f32> {
+        self.break_time_with_multiplier(HAND_BREAK_MULTIPLIER)
+    }
+
+    /// Tempo (s) para quebrar com um multiplicador arbitrário (ponto de extensão para ferramentas).
+    #[inline]
+    pub fn break_time_with_multiplier(self, multiplier: f32) -> Option<f32> {
+        let def = self.def();
+        if !def.breakable || def.hardness < 0.0 {
+            None
+        } else {
+            Some(def.hardness * multiplier)
+        }
     }
 
     #[inline]

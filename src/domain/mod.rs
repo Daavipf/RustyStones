@@ -1,4 +1,5 @@
 pub mod block;
+pub mod block_breaking;
 pub mod chunk;
 pub mod crafting;
 pub mod entity;
