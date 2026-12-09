@@ -12,8 +12,9 @@ pub struct Vertex {
     pub shade: f32,
     pub atlas_uv: [f32; 2],
     pub local_uv: [f32; 2],
-    pub hurt_flash: f32, // 0.0 = normal, > 0.0 = tintura vermelha de dano
-    pub sky_light: f32,  // 0.0..=1.0 = luz solar amostrada no mundo
+    pub hurt_flash: f32,      // 0.0 = normal, > 0.0 = tintura vermelha de dano
+    pub sky_light: f32,       // 0.0..=1.0 = luz solar amostrada no mundo
+    pub tint_color: [f32; 3], // Multiplicador RGB de bioma (1.0 = sem tintura)
 }
 
 pub struct ChunkMesh {

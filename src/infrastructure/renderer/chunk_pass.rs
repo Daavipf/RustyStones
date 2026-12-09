@@ -78,6 +78,10 @@ impl GlRenderer {
         gl.active_texture(glow::TEXTURE0);
         gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas.texture));
 
+        gl.depth_func(glow::LEQUAL);
+        gl.enable(glow::POLYGON_OFFSET_FILL);
+        gl.polygon_offset(-1.0, -1.0);
+
         gl.use_program(Some(self.program));
         gl.uniform_1_i32(self.u_atlas_loc.as_ref(), 0);
         gl.uniform_matrix_4_f32_slice(self.u_mvp_loc.as_ref(), false, &mvp.to_cols_array());
@@ -99,6 +103,9 @@ impl GlRenderer {
             gl.bind_vertex_array(Some(gpu.vao));
             gl.draw_elements(glow::TRIANGLES, gpu.index_count, glow::UNSIGNED_INT, 0);
         }
+
+        gl.disable(glow::POLYGON_OFFSET_FILL);
+        gl.depth_func(glow::LESS);
     }
 
     pub(super) unsafe fn draw_selection_wireframe(

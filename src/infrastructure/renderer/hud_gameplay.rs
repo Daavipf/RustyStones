@@ -161,7 +161,7 @@ pub fn build_gameplay_hud_vertices(
         );
 
         if let Some(stack) = *slot_opt {
-            draw_stack_in_slot(verts, atlas, ui_atlas, sx, sy, slot_size, stack);
+            draw_stack_in_slot(verts, atlas, sx, sy, slot_size, stack);
         }
         draw_text(
             verts,

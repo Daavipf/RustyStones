@@ -5,10 +5,20 @@ pub trait WorldAccess {
     fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockId;
     fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) -> bool;
     fn get_sky_light(&self, wx: i32, wy: i32, wz: i32) -> u8;
+
+    /// Retorna `(grass_tint, foliage_tint)` RGB normalizados para a coluna `(wx, wz)`.
+    fn biome_tint_at(&self, _wx: i32, _wz: i32) -> ([f32; 3], [f32; 3]) {
+        ([0.48, 0.78, 0.30], [0.38, 0.68, 0.24])
+    }
 }
 
 pub trait TerrainGenerator {
     fn generate(&self, chunk: &mut Chunk);
+
+    /// Retorna `(grass_tint, foliage_tint)` RGB normalizados para a coluna `(wx, wz)`.
+    fn biome_tint_at(&self, _wx: i32, _wz: i32) -> ([f32; 3], [f32; 3]) {
+        ([0.48, 0.78, 0.30], [0.38, 0.68, 0.24])
+    }
 }
 
 #[derive(Debug, Default, Clone)]

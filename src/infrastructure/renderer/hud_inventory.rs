@@ -98,7 +98,7 @@ pub fn build_inventory_overlay_vertices(
         push_quad(verts, r.x, r.y, r.w, r.h, [0.0; 4], bg, 0.0);
 
         if let Some(Some(stack)) = crafting.input_slots.get(idx).copied() {
-            draw_stack_in_slot(verts, atlas, ui_atlas, r.x, r.y, r.w, stack);
+            draw_stack_in_slot(verts, atlas, r.x, r.y, r.w, stack);
         }
     }
 
@@ -132,7 +132,7 @@ pub fn build_inventory_overlay_vertices(
     );
 
     if let Some(out_stack) = crafting.output_slot {
-        draw_stack_in_slot(verts, atlas, ui_atlas, out_r.x, out_r.y, out_r.w, out_stack);
+        draw_stack_in_slot(verts, atlas, out_r.x, out_r.y, out_r.w, out_stack);
     }
 
     // 3. Slots do inventário (9..36 interno + 0..9 hotbar)
@@ -146,7 +146,7 @@ pub fn build_inventory_overlay_vertices(
         push_quad(verts, r.x, r.y, r.w, r.h, [0.0; 4], bg, 0.0);
 
         if let Some(stack) = inventory.slots[idx] {
-            draw_stack_in_slot(verts, atlas, ui_atlas, r.x, r.y, r.w, stack);
+            draw_stack_in_slot(verts, atlas, r.x, r.y, r.w, stack);
         }
     }
 
@@ -179,7 +179,6 @@ pub fn build_inventory_overlay_vertices(
         draw_stack_in_slot(
             verts,
             atlas,
-            ui_atlas,
             cursor_pos.0 - half,
             cursor_pos.1 - half,
             layout.slot_size,

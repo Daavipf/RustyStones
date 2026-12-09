@@ -45,6 +45,8 @@ impl AppRuntime {
                 self.viewport_size,
                 &self.session.drop_world.drops,
                 &self.session.entity_world.entities,
+                &self.session.player,
+                self.session.inventory.selected_stack(),
                 &self.world,
                 atmosphere,
                 &ui_context,

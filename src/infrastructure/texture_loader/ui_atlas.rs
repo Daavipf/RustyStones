@@ -8,7 +8,7 @@ use super::ui_fallbacks::generate_ui_fallback_tile;
 use super::{upload_rgba_texture_nearest, TILE_SIZE};
 use crate::domain::texture_atlas::UvRect;
 
-/// Atlas dedicado para ícones de HUD (corações, pernis de fome) e itens (maçã, carne)
+/// Atlas dedicado exclusivamente para ícones de HUD (corações de vida e pernis de fome).
 pub struct UiAtlas {
     pub texture: glow::Texture,
     uvs: HashMap<String, UvRect>,
@@ -24,17 +24,16 @@ impl UiAtlas {
             "hunger_full",
             "hunger_half",
             "hunger_empty",
-            "apple",
-            "cooked_beef",
         ];
 
-        // Grade 4x4 de tiles 16x16 = 64x64 px
-        let grid = 4u32;
-        let atlas_sz = grid * TILE_SIZE;
+        // Grade 3x2 de tiles 16x16 = 48x32 px
+        let grid_w = 3u32;
+        let grid_h = 2u32;
         let mut atlas_img: RgbaImage =
-            ImageBuffer::from_pixel(atlas_sz, atlas_sz, Rgba([0, 0, 0, 0]));
+            ImageBuffer::from_pixel(grid_w * TILE_SIZE, grid_h * TILE_SIZE, Rgba([0, 0, 0, 0]));
         let mut uvs = HashMap::new();
-        let inv_grid = 1.0 / grid as f32;
+        let inv_gw = 1.0 / grid_w as f32;
+        let inv_gh = 1.0 / grid_h as f32;
         let eps = 0.001;
 
         for (idx, name) in names.iter().enumerate() {
@@ -56,8 +55,8 @@ impl UiAtlas {
                 fallback
             };
 
-            let gx = (idx as u32) % grid;
-            let gy = (idx as u32) / grid;
+            let gx = (idx as u32) % grid_w;
+            let gy = (idx as u32) / grid_w;
             image::imageops::replace(
                 &mut atlas_img,
                 &img,
@@ -68,10 +67,10 @@ impl UiAtlas {
             uvs.insert(
                 name.to_string(),
                 UvRect {
-                    u_min: gx as f32 * inv_grid + eps,
-                    v_min: gy as f32 * inv_grid + eps,
-                    u_max: (gx + 1) as f32 * inv_grid - eps,
-                    v_max: (gy + 1) as f32 * inv_grid - eps,
+                    u_min: gx as f32 * inv_gw + eps,
+                    v_min: gy as f32 * inv_gh + eps,
+                    u_max: (gx + 1) as f32 * inv_gw - eps,
+                    v_max: (gy + 1) as f32 * inv_gh - eps,
                 },
             );
         }
