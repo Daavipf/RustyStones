@@ -18,8 +18,8 @@ impl AppRuntime {
             }
 
             let selected_block = self.tick_gameplay(dt, &input);
-            let mvp = self.compute_mvp();
-            self.render_frame(mvp, selected_block);
+            let camera = self.compute_camera();
+            self.render_frame(camera, selected_block);
         }
     }
 }
