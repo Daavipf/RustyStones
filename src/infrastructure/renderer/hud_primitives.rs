@@ -2,9 +2,9 @@ use crate::application::game_state::{ActiveUiOverlay, GameState};
 use crate::application::launch_config::WorldLaunchConfig;
 use crate::domain::block::BlockId;
 use crate::domain::crafting::CraftingSession;
-use crate::domain::inventory::{FoodType, Inventory, ItemStack};
-use crate::domain::texture_atlas::{BlockFace, TextureUvProvider};
-use crate::infrastructure::texture_loader::{TextureAtlas, UiAtlas};
+use crate::domain::inventory::{Inventory, ItemStack};
+use crate::domain::texture_atlas::{BlockFace, ItemUvProvider, TextureUvProvider};
+use crate::infrastructure::texture_loader::TextureAtlas;
 use crate::infrastructure::ui_menu::{MenuButton, SeedInputFieldState};
 
 #[repr(C)]
@@ -183,7 +183,6 @@ pub fn draw_menu_button(
 pub fn draw_stack_in_slot(
     verts: &mut Vec<HudVertex>,
     atlas: &TextureAtlas,
-    ui_atlas: &UiAtlas,
     sx: f32,
     sy: f32,
     size: f32,
@@ -194,6 +193,10 @@ pub fn draw_stack_in_slot(
     if let Some(block) = stack.item.as_block() {
         if block != BlockId::Air {
             let uv = atlas.get_uv(block, BlockFace::South);
+            let item_tint = match block {
+                BlockId::Leaves => [0.46, 0.74, 0.25, 1.0],
+                _ => [1.0; 4],
+            };
             push_quad(
                 verts,
                 sx + pad,
@@ -201,16 +204,23 @@ pub fn draw_stack_in_slot(
                 iw,
                 iw,
                 [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
-                [1.0; 4],
+                item_tint,
                 1.0,
             );
+            if let Some(ov_uv) = atlas.get_face_overlay_uv(block, BlockFace::South) {
+                push_quad(
+                    verts,
+                    sx + pad,
+                    sy + pad,
+                    iw,
+                    iw,
+                    [ov_uv.u_min, ov_uv.v_min, ov_uv.u_max, ov_uv.v_max],
+                    [0.56, 0.84, 0.34, 1.0],
+                    1.0,
+                );
+            }
         }
-    } else if let Some(food) = stack.item.as_food() {
-        let tile = match food {
-            FoodType::Apple => "apple",
-            FoodType::CookedBeef => "cooked_beef",
-        };
-        let uv = ui_atlas.get(tile);
+    } else if let Some(uv) = atlas.get_item_uv(stack.item) {
         push_quad(
             verts,
             sx + pad,
@@ -219,7 +229,7 @@ pub fn draw_stack_in_slot(
             iw,
             [uv.u_min, uv.v_min, uv.u_max, uv.v_max],
             [1.0; 4],
-            3.0,
+            1.0,
         );
     }
 

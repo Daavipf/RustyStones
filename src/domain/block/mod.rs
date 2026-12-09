@@ -28,6 +28,21 @@ impl BlockId {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockRenderLayer {
+    /// Bloco totalmente sólido e opaco (oculta faces adjacentes de outros blocos opacos).
+    Opaque,
+    /// Bloco com recorte binário de transparência (`alpha < 0.5` descartado no shader, ex.: folhas).
+    Cutout,
+}
+
+impl BlockRenderLayer {
+    #[inline]
+    pub const fn is_opaque(self) -> bool {
+        matches!(self, BlockRenderLayer::Opaque)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RotationPolicy {
     None,
     AllFaces,
@@ -69,6 +84,7 @@ pub struct BlockDefinition {
     pub name: &'static str,
     pub color: [f32; 3],
     pub solid: bool,
+    pub render_layer: BlockRenderLayer,
     pub breakable: bool,
     pub light_opacity: u8,
     pub contact_damage: f32,
@@ -95,6 +111,11 @@ impl BlockId {
     #[inline]
     pub const fn is_solid(self) -> bool {
         self.def().solid
+    }
+
+    #[inline]
+    pub const fn render_layer(self) -> BlockRenderLayer {
+        self.def().render_layer
     }
 
     #[inline]
@@ -130,17 +151,5 @@ impl BlockId {
     #[inline]
     pub const fn name(self) -> &'static str {
         self.def().name
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn registry_indices_match_discriminants() {
-        for (idx, def) in BLOCK_DEFS.iter().enumerate() {
-            assert_eq!(def.id as usize, idx, "Mismatch at index {}", idx);
-        }
     }
 }

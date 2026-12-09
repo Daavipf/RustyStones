@@ -12,6 +12,18 @@ pub enum Biome {
     Desert,
 }
 
+impl Biome {
+    /// Retorna `(grass_tint, foliage_tint)` no padrão visual do Minecraft.
+    #[inline]
+    pub const fn colormap_tints(self) -> ([f32; 3], [f32; 3]) {
+        match self {
+            Biome::Plains => ([0.56, 0.84, 0.34], [0.46, 0.74, 0.25]),
+            Biome::Forest => ([0.44, 0.76, 0.31], [0.34, 0.65, 0.22]),
+            Biome::Desert => ([0.75, 0.72, 0.33], [0.68, 0.65, 0.26]),
+        }
+    }
+}
+
 pub struct ProceduralWorldGenerator {
     pub seed: u64,
     elevation_noise: SeededNoise,
@@ -89,6 +101,25 @@ impl ProceduralWorldGenerator {
     #[inline]
     pub fn seed(&self) -> u64 {
         self.seed
+    }
+
+    /// Consulta determinística rápida apenas do bioma da coluna `(wx, wz)`.
+    #[inline]
+    pub fn biome_at(&self, wx: i32, wz: i32) -> Biome {
+        let fx = wx as f32;
+        let fz = wz as f32;
+        let temp = self.temp_noise.fbm2d(fx * 0.0045, fz * 0.0045, 2, 2.0, 0.5);
+        let moisture = self
+            .moisture_noise
+            .fbm2d(fx * 0.0045, fz * 0.0045, 2, 2.0, 0.5);
+
+        if temp > 0.62 && moisture < 0.45 {
+            Biome::Desert
+        } else if moisture > 0.52 {
+            Biome::Forest
+        } else {
+            Biome::Plains
+        }
     }
 }
 
@@ -173,5 +204,10 @@ impl TerrainGenerator for ProceduralWorldGenerator {
                 }
             }
         }
+    }
+
+    #[inline]
+    fn biome_tint_at(&self, wx: i32, wz: i32) -> ([f32; 3], [f32; 3]) {
+        self.biome_at(wx, wz).colormap_tints()
     }
 }

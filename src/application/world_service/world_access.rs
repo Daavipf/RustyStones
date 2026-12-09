@@ -45,4 +45,8 @@ impl<G: TerrainGenerator> WorldAccess for WorldService<G> {
             .get(&coord)
             .map_or(15, |c| c.get_sky_light(lx, wy as usize, lz))
     }
+
+    fn biome_tint_at(&self, wx: i32, wz: i32) -> ([f32; 3], [f32; 3]) {
+        self.generator.biome_tint_at(wx, wz)
+    }
 }

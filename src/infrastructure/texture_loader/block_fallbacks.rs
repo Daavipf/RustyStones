@@ -9,14 +9,35 @@ pub(crate) fn generate_fallback_tile(name: &str) -> RgbaImage {
             let hash = ((x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263)) >> 13) & 0xFF;
             let grain = (hash as i32 % 24) - 12;
 
+            if name == "leaves" {
+                // Padrão orgânico com ~25% de frestas transparentes entre clusters de folhas
+                let cluster = ((x / 2).wrapping_mul(73) ^ (y / 2).wrapping_mul(151) ^ hash) & 0x0F;
+                if cluster < 4 {
+                    img.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+                    continue;
+                }
+            }
+
+            if name == "grass_side_overlay" {
+                let grass_edge = 3 + ((x * 7) % 3);
+                if y >= grass_edge {
+                    img.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+                    continue;
+                }
+                let shade = (212 + grain).clamp(0, 255) as u8;
+                img.put_pixel(x, y, Rgba([shade, shade, shade, 255]));
+                continue;
+            }
+
             let rgb = match name {
-                "grass_top" => [62, 166, 56],
-                "grass_side" => {
-                    let grass_edge = 3 + ((x * 7) % 3);
-                    if y < grass_edge {
-                        [62, 166, 56]
+                "grass_top" => [214, 214, 214], // Escala de cinza para multiplicação por tint_color
+                "grass_side" => [122, 82, 48], // Base de terra (a grama vem pelo grass_side_overlay)
+                // ... dirt, stone, sand, wood_side, wood_top mantidos iguais ...
+                "leaves" => {
+                    if (x + y) % 3 == 0 {
+                        [184, 184, 184]
                     } else {
-                        [122, 82, 48]
+                        [218, 218, 218]
                     }
                 }
                 "dirt" => [122, 82, 48],
@@ -41,13 +62,6 @@ pub(crate) fn generate_fallback_tile(name: &str) -> RgbaImage {
                         [156, 120, 70]
                     }
                 }
-                "leaves" => {
-                    if (x + y) % 3 == 0 {
-                        [34, 116, 36]
-                    } else {
-                        [48, 142, 46]
-                    }
-                }
                 "cactus_side" => {
                     if x % 4 == 0 {
                         [24, 112, 38]
@@ -63,13 +77,6 @@ pub(crate) fn generate_fallback_tile(name: &str) -> RgbaImage {
                         [24, 112, 38]
                     } else {
                         [72, 176, 82]
-                    }
-                }
-                "bedrock" => {
-                    if hash > 140 {
-                        [32, 32, 36]
-                    } else {
-                        [64, 64, 70]
                     }
                 }
                 "bedrock" => {
@@ -121,16 +128,13 @@ pub(crate) fn generate_fallback_tile(name: &str) -> RgbaImage {
                     } else if is_edge || y == 15 || x == 7 || x == 8 {
                         [88, 56, 26]
                     } else if (3..=5).contains(&x) && (6..=11).contains(&y) {
-                        // Cavidade escura esquerda
                         [56, 36, 18]
                     } else if (10..=12).contains(&x) && (6..=11).contains(&y) {
-                        // Pano/ferramenta clara na direita
                         [186, 174, 150]
                     } else {
                         [148, 102, 54]
                     }
                 }
-                _ => [200, 0, 200],
                 _ => [200, 0, 200],
             };
 

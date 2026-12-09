@@ -1,5 +1,7 @@
 mod chunk_pass;
 mod dynamic_3d;
+mod extruded_item;
+mod first_person_hand;
 mod gl_utils;
 mod hud_gameplay;
 mod hud_inventory;
@@ -21,11 +23,13 @@ use crate::application::mesher::Vertex;
 use crate::domain::block::BlockId;
 use crate::domain::chunk::ChunkCoord;
 use crate::domain::entity::Entity;
+use crate::domain::inventory::{FoodType, ItemStack};
 use crate::domain::item_drop::DroppedItem;
+use crate::domain::player::Player;
 use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::BlockFace;
 use crate::infrastructure::texture_loader::{
-    load_bitmap_font, AtlasBuilder, TextureAtlas, UiAtlas,
+    load_bitmap_font, AtlasBuilder, EntityTextureAtlas, TextureAtlas, UiAtlas,
 };
 
 use gl_utils::{
@@ -69,6 +73,7 @@ pub struct GlRenderer {
     u_fog_color_loc: Option<glow::UniformLocation>,
     meshes: HashMap<ChunkCoord, GpuMesh>,
     pub atlas: TextureAtlas,
+    pub entity_atlas: EntityTextureAtlas,
     font_texture: glow::Texture,
     drop_vao: glow::VertexArray,
     drop_vbo: glow::Buffer,
@@ -86,15 +91,23 @@ pub struct GlRenderer {
     hud_u_ui_loc: Option<glow::UniformLocation>,
     hud_scratch: Vec<HudVertex>,
     dynamic_3d_scratch: Vec<Vertex>,
+    food_meshes: HashMap<FoodType, Vec<Vertex>>,
 }
 
 impl GlRenderer {
     pub unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
         let blocks_dir = Path::new("assets/textures/blocks");
+        let items_dir = Path::new("assets/textures/items");
+        let ui_dir = Path::new("assets/textures/ui");
+        let entity_dir = Path::new("assets/textures/entity");
+
         let mut builder = AtlasBuilder::new();
+        builder.detect_pack_resolution(blocks_dir);
+
         for tile in [
             "grass_top",
             "grass_side",
+            "grass_side_overlay",
             "dirt",
             "stone",
             "sand",
@@ -110,9 +123,22 @@ impl GlRenderer {
         ] {
             builder.register_tile(tile, blocks_dir);
         }
+
+        for item_tile in ["apple", "cooked_beef"] {
+            builder.register_item_tile(item_tile, items_dir);
+        }
+
         builder.map_all_faces(BlockId::Grass, "grass_side");
         builder.map_face(BlockId::Grass, BlockFace::Top, "grass_top");
         builder.map_face(BlockId::Grass, BlockFace::Bottom, "dirt");
+        for side_face in [
+            BlockFace::North,
+            BlockFace::South,
+            BlockFace::West,
+            BlockFace::East,
+        ] {
+            builder.map_face_overlay(BlockId::Grass, side_face, "grass_side_overlay");
+        }
         builder.map_all_faces(BlockId::Dirt, "dirt");
         builder.map_all_faces(BlockId::Stone, "stone");
         builder.map_all_faces(BlockId::Sand, "sand");
@@ -138,9 +164,14 @@ impl GlRenderer {
             "crafting_table_front",
         );
 
+        builder.map_food_item(FoodType::Apple, "apple");
+        builder.map_food_item(FoodType::CookedBeef, "cooked_beef");
+
         let atlas = builder.build(gl)?;
+        let entity_atlas = EntityTextureAtlas::load(gl, entity_dir)?;
         let font_texture = load_bitmap_font(gl, Path::new("assets/textures/font.png"))?;
-        let ui_atlas = UiAtlas::load(gl, Path::new("assets/textures/ui"))?;
+        let ui_atlas = UiAtlas::load(gl, ui_dir)?;
+        let food_meshes = HashMap::new();
 
         let program = link_program(gl, VERTEX_SHADER, FRAGMENT_SHADER)?;
         gl.enable(glow::DEPTH_TEST);
@@ -195,6 +226,7 @@ impl GlRenderer {
             u_fog_color_loc,
             meshes: HashMap::new(),
             atlas,
+            entity_atlas,
             font_texture,
             drop_vao,
             drop_vbo,
@@ -212,6 +244,7 @@ impl GlRenderer {
             hud_u_ui_loc,
             hud_scratch: Vec::with_capacity(2048),
             dynamic_3d_scratch: Vec::with_capacity(2048),
+            food_meshes,
         })
     }
 
@@ -234,6 +267,15 @@ impl GlRenderer {
         proj * view
     }
 
+    pub(super) fn food_extruded_mesh(&mut self, food: FoodType) -> Vec<Vertex> {
+        if let Some(cached) = self.food_meshes.get(&food) {
+            return cached.clone();
+        }
+        let generated = extruded_item::generate_food_template(&self.atlas, food);
+        self.food_meshes.insert(food, generated.clone());
+        generated
+    }
+
     pub unsafe fn render(
         &mut self,
         gl: &glow::Context,
@@ -242,6 +284,8 @@ impl GlRenderer {
         viewport_size: (f32, f32),
         drops: &[DroppedItem],
         entities: &[Entity],
+        player: &Player,
+        held_stack: Option<ItemStack>,
         world: &impl WorldAccess,
         atmosphere: AtmosphereParams,
         ui: &UiRenderContext<'_>,
@@ -261,6 +305,7 @@ impl GlRenderer {
             if let Some(pos) = selected_block {
                 self.draw_selection_wireframe(gl, mvp, pos);
             }
+            self.render_first_person_hand(gl, viewport_size, player, held_stack, world, atmosphere);
         }
 
         self.render_2d_overlay(gl, viewport_size.0, viewport_size.1, ui);

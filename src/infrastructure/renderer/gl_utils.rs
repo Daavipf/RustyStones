@@ -59,6 +59,8 @@ pub unsafe fn configure_vertex_attribs(gl: &glow::Context) {
     gl.vertex_attrib_pointer_f32(4, 1, glow::FLOAT, false, stride, 32);
     gl.enable_vertex_attrib_array(5);
     gl.vertex_attrib_pointer_f32(5, 1, glow::FLOAT, false, stride, 36);
+    gl.enable_vertex_attrib_array(6);
+    gl.vertex_attrib_pointer_f32(6, 3, glow::FLOAT, false, stride, 40);
 }
 
 pub unsafe fn configure_hud_attribs(gl: &glow::Context) {
