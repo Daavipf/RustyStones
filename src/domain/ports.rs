@@ -21,7 +21,7 @@ pub trait TerrainGenerator {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct InputState {
     pub forward: f32,
     pub right: f32,

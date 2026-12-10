@@ -13,6 +13,10 @@ use crate::infrastructure::renderer::{DebugOverlayInfo, GlRenderer};
 use crate::infrastructure::ui_menu::SeedInputFieldState;
 use crate::infrastructure::window::menu_actions::sync_world_meshes_to_gpu;
 
+use crate::domain::ports::InputState;
+use crate::domain::world_time::WorldTime;
+use crate::ecs::{FrameDelta, Schedule, World};
+
 impl AppRuntime {
     /// Inicializa GLFW, contexto OpenGL 3.3 Core, `GlRenderer` e a primeira `WorldSession`.
     pub fn initialize() -> Self {
@@ -79,6 +83,14 @@ impl AppRuntime {
 
         let hud_text = format!("");
 
+        let mut ecs_world = World::new();
+        ecs_world.insert_resource(FrameDelta(0.0));
+        ecs_world.insert_resource(WorldTime::new());
+        ecs_world.insert_resource(InputState::default());
+        ecs_world.insert_resource(GameState::MainMenu);
+
+        let ecs_schedule = Schedule::new();
+
         Self {
             glfw,
             window,
@@ -87,6 +99,8 @@ impl AppRuntime {
             renderer,
             world,
             session,
+            ecs_world,
+            ecs_schedule,
             game_state: GameState::MainMenu,
             launch_config,
             seed_field_state: SeedInputFieldState::default(),

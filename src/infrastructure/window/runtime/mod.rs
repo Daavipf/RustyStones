@@ -20,6 +20,8 @@ use crate::infrastructure::procedural_generator::ProceduralWorldGenerator;
 use crate::infrastructure::renderer::{DebugOverlayInfo, GlRenderer};
 use crate::infrastructure::ui_menu::SeedInputFieldState;
 
+use crate::ecs::{Schedule, World};
+
 /// Estado completo de execução da janela, renderizador e sessão de mundo.
 pub struct AppRuntime {
     pub(super) glfw: glfw::Glfw,
@@ -29,6 +31,8 @@ pub struct AppRuntime {
     pub(super) renderer: GlRenderer,
     pub(super) world: WorldService<ProceduralWorldGenerator>,
     pub(super) session: WorldSession,
+    pub(super) ecs_world: World,       // <-- Novo campo ECS
+    pub(super) ecs_schedule: Schedule, // <-- Novo campo ECS
     pub(super) game_state: GameState,
     pub(super) launch_config: WorldLaunchConfig,
     pub(super) seed_field_state: SeedInputFieldState,
