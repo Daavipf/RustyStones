@@ -25,6 +25,7 @@ impl PlatformWindow {
         window.set_key_polling(true);
         window.set_mouse_button_polling(true);
         window.set_cursor_pos_polling(true);
+        window.set_scroll_polling(true);
         window.set_framebuffer_size_polling(true);
         window.set_cursor_mode(CursorMode::Disabled);
         glfw.set_swap_interval(glfw::SwapInterval::None);
@@ -53,6 +54,8 @@ pub struct InputState {
     pub mouse_buttons_down: HashSet<MouseButton>,
     pub mouse_buttons_just_pressed: HashSet<MouseButton>,
     pub mouse_delta: (f32, f32),
+    pub scroll_delta: (f32, f32),
+    pub cursor_pos: (f32, f32),
     pub last_cursor: Option<(f64, f64)>,
     pub framebuffer_size: (i32, i32),
     pub should_close: bool,
@@ -62,6 +65,7 @@ impl InputState {
     pub fn new(width: i32, height: i32) -> Self {
         Self {
             framebuffer_size: (width, height),
+            cursor_pos: (width as f32 * 0.5, height as f32 * 0.5),
             ..Default::default()
         }
     }
@@ -85,8 +89,14 @@ impl InputState {
     pub fn process_event(&mut self, event: WindowEvent, window: &mut PWindow) {
         match event {
             WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
-                self.should_close = true;
-                window.set_should_close(true);
+                if self.keys_down.insert(Key::Escape) {
+                    self.keys_just_pressed.insert(Key::Escape);
+                }
+                // Só fecha a janela se o cursor estiver capturado (nenhuma UI modal aberta)
+                if window.get_cursor_mode() == CursorMode::Disabled {
+                    self.should_close = true;
+                    window.set_should_close(true);
+                }
             }
             WindowEvent::Key(key, _, Action::Press, _) => {
                 if self.keys_down.insert(key) {
@@ -110,6 +120,11 @@ impl InputState {
                     self.mouse_delta.1 += (y - ly) as f32;
                 }
                 self.last_cursor = Some((x, y));
+                self.cursor_pos = (x as f32, y as f32);
+            }
+            WindowEvent::Scroll(sx, sy) => {
+                self.scroll_delta.0 += sx as f32;
+                self.scroll_delta.1 += sy as f32;
             }
             WindowEvent::FramebufferSize(w, h) => {
                 self.framebuffer_size = (w.max(1), h.max(1));

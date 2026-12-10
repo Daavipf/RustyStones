@@ -1,3 +1,4 @@
+use crate::items::ItemId;
 use crate::math::Vec3;
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -28,6 +29,15 @@ pub struct Player {
     pub sneak_speed: f32,
     pub jump_velocity: f32,
     pub gravity: f32,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct DropItem {
+    pub item: ItemId,
+    pub count: u8,
+    pub age: f32,
+    pub pickup_delay: f32,
+    pub bob_phase: f32,
 }
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

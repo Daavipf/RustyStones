@@ -1,10 +1,11 @@
-use crate::components::{CameraPerspective, Collider, PlayerCamera, Transform};
+use crate::components::{CameraPerspective, Collider, DropItem, PlayerCamera, Transform};
 use crate::ecs::World;
+use crate::items::PlayerInventory;
 use crate::math::{Mat4, Vec3};
 use crate::platform::{InputState, Time};
 use crate::render::{
     BitmapTextRenderer, ChunkMesh, OverlayRenderer, PlayerMesh, ShaderProgram, SkyRenderer,
-    TextureAtlas, WorldTime,
+    TextureAtlas, UiRenderer, WorldTime,
 };
 use crate::systems::debug::DebugHudState;
 use crate::systems::interaction::BlockInteraction;
@@ -176,13 +177,60 @@ pub fn render_world_system(world: &mut World) {
         }
     }
 
+    // 3.5 Entidades DropItem flutuando e girando no mundo
+    if let (Some(drops), Some(transforms), Some(player_meshes)) = (
+        world.get_storage::<DropItem>(),
+        world.get_storage::<Transform>(),
+        world.get_storage::<PlayerMesh>(),
+    ) {
+        if let Some(unit_cube) = player_meshes.get(player_entity) {
+            for (de, drop) in drops.iter() {
+                if let Some(dt_comp) = transforms.get(de) {
+                    let bob = (drop.age * 3.2 + drop.bob_phase).sin() * 0.06;
+                    let rad = dt_comp.yaw.to_radians();
+                    let (s, c) = rad.sin_cos();
+                    let scale = 0.28;
+                    let model = [
+                        c * scale,
+                        0.0,
+                        -s * scale,
+                        0.0,
+                        0.0,
+                        scale * 0.32,
+                        0.0,
+                        0.0,
+                        s * scale,
+                        0.0,
+                        c * scale,
+                        0.0,
+                        dt_comp.position.x,
+                        dt_comp.position.y + bob,
+                        dt_comp.position.z,
+                        1.0,
+                    ];
+                    shader.set_mat4("uModel", &model);
+                    unit_cube.mesh.draw();
+                }
+            }
+        }
+    }
+
     // 4. Seleção de bloco, rachaduras de quebra e mira
     let overlay = world.resource::<OverlayRenderer>();
     let interaction = world.resource::<BlockInteraction>();
     if let Some(hit) = interaction.target {
         overlay.draw_block_selection(&view_proj.0, hit.block_pos, interaction.break_progress);
     }
-    overlay.draw_crosshair(aspect);
+
+    let inv_opt = world
+        .get_storage::<PlayerInventory>()
+        .and_then(|s| s.get(player_entity))
+        .cloned();
+
+    let ui_open = inv_opt.as_ref().is_some_and(|inv| inv.mode.is_open());
+    if !ui_open {
+        overlay.draw_crosshair(aspect);
+    }
 
     // 5. Painel de depuração F3 com renderizador bitmap
     if world.resource::<DebugHudState>().visible {
@@ -210,8 +258,17 @@ pub fn render_world_system(world: &mut World) {
             None => "Target: None".to_string(),
         };
 
+        let held_name = inv_opt
+            .as_ref()
+            .and_then(|inv| inv.held_stack())
+            .map_or("Empty", |st| st.item.def().name);
+
+        let drop_count = world
+            .get_storage::<DropItem>()
+            .map_or(0, |s| s.iter().count());
+
         let lines = [
-            format!("Rusty Stones | FPS: {:.0}", fps),
+            format!("Rusty Stones | FPS: {:.0} | Drops: {}", fps, drop_count),
             format!("XYZ: {:.2} / {:.2} / {:.2}", pos.x, pos.y, pos.z),
             format!("Chunk: ({}, {}) [local: {} {} {}]", cx, cz, lx, by, lz),
             target_line,
@@ -225,13 +282,26 @@ pub fn render_world_system(world: &mut World) {
                 wt.skylight_intensity * 100.0
             ),
             format!(
-                "Hand: {} [1-4] | [F3] HUD | [F6/F7] Time",
-                interaction.selected_block.def().name
+                "Hand: {} [1-9] | [E] Inventory | [F3] HUD | [F6/F7] Time",
+                held_name
             ),
         ];
 
         world
             .resource::<BitmapTextRenderer>()
             .draw_lines(w as f32, h as f32, 12.0, 12.0, 2.0, &lines);
+    }
+
+    // 6. Hotbar permanente, inventário 2x2 e Crafting Table 3x3
+    if let Some(inv) = inv_opt {
+        let cursor_pos = world.resource::<InputState>().cursor_pos;
+        let text_renderer = world.resource::<BitmapTextRenderer>();
+        world.resource::<UiRenderer>().draw_inventory_ui(
+            text_renderer,
+            w as f32,
+            h as f32,
+            cursor_pos,
+            &inv,
+        );
     }
 }

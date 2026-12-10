@@ -11,6 +11,8 @@ pub const ATLAS_SIZE: usize = ATLAS_GRID * TILE_SIZE; // 128x128
 // 5: Pedregulho (Cobblestone)
 // 6: Madeira (Wood)
 // 7: Vidro (Glass)
+// 8: Tábuas de Madeira (Planks)
+// 9: Bancada de Trabalho (Crafting Table)
 
 pub struct TextureAtlas {
     pub texture_id: u32,
@@ -20,7 +22,7 @@ impl TextureAtlas {
     pub fn new() -> Self {
         let mut pixels = vec![255u8; ATLAS_SIZE * ATLAS_SIZE * 4];
 
-        for tile_idx in 0..8 {
+        for tile_idx in 0..10 {
             let tx = tile_idx % ATLAS_GRID;
             let ty = tile_idx / ATLAS_GRID;
             for py in 0..TILE_SIZE {
@@ -181,6 +183,40 @@ fn sample_procedural_tile(tile: usize, x: usize, y: usize) -> [u8; 4] {
                 [245, 252, 255, 210]
             } else {
                 [185, 225, 238, 64]
+            }
+        }
+        // 8: Tábuas de Madeira (Planks)
+        8 => {
+            let plank_seam =
+                y % 4 == 0 || (x == 8 && (y / 4) % 2 == 0) || (x == 0 && (y / 4) % 2 == 1);
+            let shade = if plank_seam { -32 } else { delta / 3 };
+            [
+                clamp_u8(194 + shade),
+                clamp_u8(152 + shade),
+                clamp_u8(94 + shade),
+                255,
+            ]
+        }
+        // 9: Bancada de Trabalho (Crafting Table - grade 3x3 embutida)
+        9 => {
+            let is_border = x <= 1 || x >= 14 || y <= 1 || y >= 14;
+            let is_grid = !is_border && ((x - 2) % 4 == 0 || (y - 2) % 4 == 0);
+            if is_border {
+                [
+                    clamp_u8(116 + delta / 3),
+                    clamp_u8(78 + delta / 3),
+                    clamp_u8(44 + delta / 3),
+                    255,
+                ]
+            } else if is_grid {
+                [72, 46, 26, 255]
+            } else {
+                [
+                    clamp_u8(186 + delta / 3),
+                    clamp_u8(144 + delta / 3),
+                    clamp_u8(88 + delta / 3),
+                    255,
+                ]
             }
         }
         _ => [255, 0, 255, 255],

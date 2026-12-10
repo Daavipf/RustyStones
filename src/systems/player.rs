@@ -2,6 +2,7 @@ use glfw::Key;
 
 use crate::components::{CameraPerspective, Collider, Player, PlayerCamera, Transform, Velocity};
 use crate::ecs::{Entity, World};
+use crate::items::PlayerInventory;
 use crate::math::Vec3;
 use crate::platform::{InputState, Time};
 use crate::render::PlayerMesh;
@@ -71,6 +72,7 @@ pub fn spawn_player_system(world: &mut World) {
         },
     );
     world.insert_component(player_entity, PlayerMesh::build(0.3, 1.8));
+    world.insert_component(player_entity, PlayerInventory::default());
 }
 
 pub fn player_movement_system(world: &mut World) {
@@ -97,6 +99,11 @@ pub fn player_movement_system(world: &mut World) {
         .unwrap_or_default();
 
     for entity in player_entities {
+        let ui_open = world
+            .get_storage::<PlayerInventory>()
+            .and_then(|s| s.get(entity))
+            .is_some_and(|inv| inv.mode.is_open());
+
         let player = *world.get_storage::<Player>().unwrap().get(entity).unwrap();
         let sens = world
             .get_storage::<PlayerCamera>()
@@ -111,8 +118,10 @@ pub fn player_movement_system(world: &mut World) {
                 .unwrap()
                 .get_mut(entity)
                 .unwrap();
-            t.yaw += dx * sens;
-            t.pitch = (t.pitch - dy * sens).clamp(-89.9, 89.9);
+            if !ui_open {
+                t.yaw += dx * sens;
+                t.pitch = (t.pitch - dy * sens).clamp(-89.9, 89.9);
+            }
             (t.yaw, t.position)
         };
 
@@ -121,7 +130,7 @@ pub fn player_movement_system(world: &mut World) {
             .unwrap()
             .get(entity)
             .unwrap();
-        if sneak_in {
+        if !ui_open && sneak_in {
             col.sneaking = true;
             col.half_extents.y = col.sneaking_height * 0.5;
         } else if col.sneaking && can_stand_up(world.resource::<VoxelWorld>(), pos, &col) {
@@ -142,17 +151,19 @@ pub fn player_movement_system(world: &mut World) {
         let right = Vec3::new(-forward.z, 0.0, forward.x);
 
         let mut wish = Vec3::default();
-        if f_in {
-            wish = wish.add(forward);
-        }
-        if b_in {
-            wish = wish.sub(forward);
-        }
-        if r_in {
-            wish = wish.add(right);
-        }
-        if l_in {
-            wish = wish.sub(right);
+        if !ui_open {
+            if f_in {
+                wish = wish.add(forward);
+            }
+            if b_in {
+                wish = wish.sub(forward);
+            }
+            if r_in {
+                wish = wish.add(right);
+            }
+            if l_in {
+                wish = wish.sub(right);
+            }
         }
         let wish_dir = wish.normalize();
 
@@ -173,14 +184,14 @@ pub fn player_movement_system(world: &mut World) {
             vel.linear.x = wish_dir.x * speed;
             vel.linear.z = wish_dir.z * speed;
 
-            if jump_in && on_ground {
+            if !ui_open && jump_in && on_ground {
                 vel.linear.y = player.jump_velocity;
             } else {
                 vel.linear.y -= player.gravity * dt;
             }
         }
 
-        if f5_pressed {
+        if f5_pressed && !ui_open {
             let cam = world
                 .get_storage_mut::<PlayerCamera>()
                 .unwrap()

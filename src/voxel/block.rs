@@ -8,6 +8,8 @@ pub enum BlockId {
     Cobblestone = 4,
     Wood = 5,
     Glass = 6,
+    Planks = 7,
+    CraftingTable = 8,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -26,7 +28,7 @@ pub struct BlockDef {
     pub tint_side: bool,
 }
 
-pub const BLOCK_DEFS: [BlockDef; 7] = [
+pub const BLOCK_DEFS: [BlockDef; 9] = [
     // 0: Air
     BlockDef {
         name: "Air",
@@ -129,6 +131,36 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         interactable: false,
         color: [0.82, 0.93, 0.96],
         tiles: [7, 7, 7],
+        tint_top: false,
+        tint_side: false,
+    },
+    // 7: Planks
+    BlockDef {
+        name: "Planks",
+        solid: true,
+        opaque: true,
+        transparent: false,
+        hardness: 0.8,
+        light_emission: 0,
+        drop: Some(BlockId::Planks),
+        interactable: false,
+        color: [0.76, 0.60, 0.36],
+        tiles: [8, 8, 8],
+        tint_top: false,
+        tint_side: false,
+    },
+    // 8: CraftingTable
+    BlockDef {
+        name: "CraftingTable",
+        solid: true,
+        opaque: true,
+        transparent: false,
+        hardness: 1.0,
+        light_emission: 0,
+        drop: Some(BlockId::CraftingTable),
+        interactable: true,
+        color: [0.70, 0.50, 0.28],
+        tiles: [9, 8, 9],
         tint_top: false,
         tint_side: false,
     },

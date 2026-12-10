@@ -2,30 +2,21 @@ use glfw::{Key, MouseButton};
 
 use crate::components::{Collider, Player, PlayerCamera, Transform};
 use crate::ecs::World;
+use crate::items::{CraftingMode, ItemId, PlayerInventory};
 use crate::math::Vec3;
 use crate::platform::{InputState, Time};
 use crate::render::OverlayRenderer;
+use crate::systems::drops::spawn_drop_entity;
 use crate::voxel::{raycast_voxel, BlockId, RaycastHit, VoxelWorld};
 
 const MAX_REACH: f32 = 5.5;
 const PLACE_COOLDOWN: f32 = 0.20;
 
+#[derive(Default)]
 pub struct BlockInteraction {
     pub target: Option<RaycastHit>,
     pub break_progress: f32,
     pub place_timer: f32,
-    pub selected_block: BlockId,
-}
-
-impl Default for BlockInteraction {
-    fn default() -> Self {
-        Self {
-            target: None,
-            break_progress: 0.0,
-            place_timer: 0.0,
-            selected_block: BlockId::Cobblestone,
-        }
-    }
 }
 
 pub fn init_overlay_system(world: &mut World) {
@@ -35,40 +26,37 @@ pub fn init_overlay_system(world: &mut World) {
 pub fn block_interaction_system(world: &mut World) {
     let dt = world.resource::<Time>().delta;
 
-    let (left_down, right_down, right_just_pressed, sel_1, sel_2, sel_3, sel_4) = {
-        let input = world.resource::<InputState>();
-        (
-            input.is_mouse_down(MouseButton::Button1),
-            input.is_mouse_down(MouseButton::Button2),
-            input.is_mouse_just_pressed(MouseButton::Button2),
-            input.is_key_just_pressed(Key::Num1),
-            input.is_key_just_pressed(Key::Num2),
-            input.is_key_just_pressed(Key::Num3),
-            input.is_key_just_pressed(Key::Num4),
-        )
-    };
-
-    {
-        let interaction = world.resource_mut::<BlockInteraction>();
-        if sel_1 {
-            interaction.selected_block = BlockId::Cobblestone;
-        } else if sel_2 {
-            interaction.selected_block = BlockId::Wood;
-        } else if sel_3 {
-            interaction.selected_block = BlockId::Dirt;
-        } else if sel_4 {
-            interaction.selected_block = BlockId::Glass;
-        }
-        interaction.place_timer = (interaction.place_timer - dt).max(0.0);
-    }
-
-    // Obtém dados espaciais do jogador ativo
     let Some(player_entity) = world
         .get_storage::<Player>()
         .and_then(|s| s.iter().next().map(|(e, _)| e))
     else {
         return;
     };
+
+    let ui_open = world
+        .get_storage::<PlayerInventory>()
+        .and_then(|s| s.get(player_entity))
+        .is_some_and(|inv| inv.mode.is_open());
+
+    if ui_open {
+        world.resource_mut::<BlockInteraction>().break_progress = 0.0;
+        return;
+    }
+
+    let (left_down, right_down, right_just_pressed, sneak_down) = {
+        let input = world.resource::<InputState>();
+        (
+            input.is_mouse_down(MouseButton::Button1),
+            input.is_mouse_down(MouseButton::Button2),
+            input.is_mouse_just_pressed(MouseButton::Button2),
+            input.is_key_down(Key::LeftShift),
+        )
+    };
+
+    {
+        let interaction = world.resource_mut::<BlockInteraction>();
+        interaction.place_timer = (interaction.place_timer - dt).max(0.0);
+    }
 
     let (player_pos, yaw, pitch, col, eye_height) = {
         let t = world
@@ -113,60 +101,103 @@ pub fn block_interaction_system(world: &mut World) {
         return;
     };
 
-    // 1. Quebra progressiva baseada na dureza do material
+    // 1. Quebra progressiva baseada na dureza do material e spawn de DropItem
     if left_down {
-        let hardness = hit.block.def().hardness;
-        if hardness <= 0.0 {
-            world.resource_mut::<VoxelWorld>().set_block(
+        let def = hit.block.def();
+        let speed_mult = held_mining_multiplier(world, player_entity);
+        let completed = if def.hardness <= 0.0 {
+            true
+        } else {
+            let speed = speed_mult / def.hardness;
+            let interaction = world.resource_mut::<BlockInteraction>();
+            interaction.break_progress += speed * dt;
+            interaction.break_progress >= 1.0
+        };
+
+        if completed {
+            let removed = world.resource_mut::<VoxelWorld>().set_block(
                 hit.block_pos[0],
                 hit.block_pos[1],
                 hit.block_pos[2],
                 BlockId::Air,
             );
-            world.resource_mut::<BlockInteraction>().break_progress = 0.0;
-        } else {
-            let speed = 1.0 / hardness;
-            let progress = {
-                let interaction = world.resource_mut::<BlockInteraction>();
-                interaction.break_progress += speed * dt;
-                interaction.break_progress
-            };
-
-            if progress >= 1.0 {
-                world.resource_mut::<VoxelWorld>().set_block(
-                    hit.block_pos[0],
-                    hit.block_pos[1],
-                    hit.block_pos[2],
-                    BlockId::Air,
-                );
-                let interaction = world.resource_mut::<BlockInteraction>();
-                interaction.break_progress = 0.0;
-                interaction.target = None;
+            if removed {
+                if let Some(drop_item) = def.drop.and_then(ItemId::from_block) {
+                    let center = Vec3::new(
+                        hit.block_pos[0] as f32 + 0.5,
+                        hit.block_pos[1] as f32 + 0.5,
+                        hit.block_pos[2] as f32 + 0.5,
+                    );
+                    spawn_drop_entity(world, center, drop_item, 1);
+                }
             }
+            let interaction = world.resource_mut::<BlockInteraction>();
+            interaction.break_progress = 0.0;
+            interaction.target = None;
+            return;
         }
     } else {
         world.resource_mut::<BlockInteraction>().break_progress = 0.0;
     }
 
-    // 2. Colocação de bloco respeitando AABB do jogador
+    // 2. Interação com bloco interativo (ex: Crafting Table) ao clicar com botão direito sem Shift
+    if right_just_pressed && !sneak_down && hit.block.def().interactable {
+        if hit.block == BlockId::CraftingTable {
+            if let Some(inv_storage) = world.get_storage_mut::<PlayerInventory>() {
+                if let Some(inv) = inv_storage.get_mut(player_entity) {
+                    inv.mode = CraftingMode::CraftingTable3x3;
+                }
+            }
+            world.resource_mut::<BlockInteraction>().place_timer = PLACE_COOLDOWN;
+            return;
+        }
+    }
+
+    // 3. Colocação de bloco a partir do slot ativo da hotbar do jogador
     let can_place = right_just_pressed
         || (right_down && world.resource::<BlockInteraction>().place_timer <= 0.0);
 
     if can_place && hit.normal != [0, 0, 0] {
-        let px = hit.block_pos[0] + hit.normal[0];
-        let py = hit.block_pos[1] + hit.normal[1];
-        let pz = hit.block_pos[2] + hit.normal[2];
+        let block_to_place = world
+            .get_storage::<PlayerInventory>()
+            .and_then(|s| s.get(player_entity))
+            .and_then(|inv| inv.held_stack())
+            .and_then(|st| st.item.def().place_block);
 
-        let target_current = world.resource::<VoxelWorld>().get_block(px, py, pz);
-        if !target_current.is_solid() && !intersects_player_aabb(player_pos, &col, px, py, pz) {
-            let to_place = world.resource::<BlockInteraction>().selected_block;
-            if world
-                .resource_mut::<VoxelWorld>()
-                .set_block(px, py, pz, to_place)
-            {
-                world.resource_mut::<BlockInteraction>().place_timer = PLACE_COOLDOWN;
+        if let Some(to_place) = block_to_place {
+            let px = hit.block_pos[0] + hit.normal[0];
+            let py = hit.block_pos[1] + hit.normal[1];
+            let pz = hit.block_pos[2] + hit.normal[2];
+
+            let target_current = world.resource::<VoxelWorld>().get_block(px, py, pz);
+            if !target_current.is_solid() && !intersects_player_aabb(player_pos, &col, px, py, pz) {
+                if world
+                    .resource_mut::<VoxelWorld>()
+                    .set_block(px, py, pz, to_place)
+                {
+                    if let Some(inv_storage) = world.get_storage_mut::<PlayerInventory>() {
+                        if let Some(inv) = inv_storage.get_mut(player_entity) {
+                            inv.consume_held_one();
+                        }
+                    }
+                    world.resource_mut::<BlockInteraction>().place_timer = PLACE_COOLDOWN;
+                }
             }
         }
+    }
+}
+
+fn held_mining_multiplier(world: &World, player_entity: u32) -> f32 {
+    let held = world
+        .get_storage::<PlayerInventory>()
+        .and_then(|s| s.get(player_entity))
+        .and_then(|inv| inv.held_stack())
+        .map(|st| st.item);
+
+    match held {
+        Some(ItemId::WoodenPickaxe) => 2.0,
+        Some(ItemId::StonePickaxe) => 3.5,
+        _ => 1.0,
     }
 }
 
