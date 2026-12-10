@@ -21,6 +21,9 @@ pub struct BlockDef {
     pub drop: Option<BlockId>,
     pub interactable: bool,
     pub color: [f32; 3],
+    pub tiles: [usize; 3], // [top, bottom, side]
+    pub tint_top: bool,
+    pub tint_side: bool,
 }
 
 pub const BLOCK_DEFS: [BlockDef; 7] = [
@@ -35,6 +38,9 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         drop: None,
         interactable: false,
         color: [0.0, 0.0, 0.0],
+        tiles: [0, 0, 0],
+        tint_top: false,
+        tint_side: false,
     },
     // 1: Grass
     BlockDef {
@@ -46,7 +52,10 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         light_emission: 0,
         drop: Some(BlockId::Dirt),
         interactable: false,
-        color: [0.28, 0.68, 0.24],
+        color: [0.34, 0.78, 0.28],
+        tiles: [1, 3, 2],
+        tint_top: true,
+        tint_side: true,
     },
     // 2: Dirt
     BlockDef {
@@ -59,6 +68,9 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         drop: Some(BlockId::Dirt),
         interactable: false,
         color: [0.52, 0.36, 0.22],
+        tiles: [3, 3, 3],
+        tint_top: false,
+        tint_side: false,
     },
     // 3: Stone
     BlockDef {
@@ -71,6 +83,9 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         drop: Some(BlockId::Cobblestone),
         interactable: false,
         color: [0.50, 0.52, 0.55],
+        tiles: [4, 4, 4],
+        tint_top: false,
+        tint_side: false,
     },
     // 4: Cobblestone
     BlockDef {
@@ -83,6 +98,9 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         drop: Some(BlockId::Cobblestone),
         interactable: false,
         color: [0.40, 0.42, 0.44],
+        tiles: [5, 5, 5],
+        tint_top: false,
+        tint_side: false,
     },
     // 5: Wood
     BlockDef {
@@ -95,6 +113,9 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         drop: Some(BlockId::Wood),
         interactable: false,
         color: [0.62, 0.45, 0.25],
+        tiles: [6, 6, 6],
+        tint_top: false,
+        tint_side: false,
     },
     // 6: Glass
     BlockDef {
@@ -107,6 +128,9 @@ pub const BLOCK_DEFS: [BlockDef; 7] = [
         drop: None,
         interactable: false,
         color: [0.82, 0.93, 0.96],
+        tiles: [7, 7, 7],
+        tint_top: false,
+        tint_side: false,
     },
 ];
 
@@ -127,7 +151,36 @@ impl BlockId {
     }
 
     #[inline]
-    pub const fn base_color(self) -> [f32; 3] {
-        self.def().color
+    pub const fn face_tile(self, face_idx: usize) -> usize {
+        let def = self.def();
+        match face_idx {
+            0 => def.tiles[0], // +Y Top
+            1 => def.tiles[1], // -Y Bottom
+            _ => def.tiles[2], // Sides
+        }
+    }
+
+    /// Calcula a tintura de bioma contínua baseada nas coordenadas mundiais (wx, wz).
+    #[inline]
+    pub fn face_tint(self, face_idx: usize, wx: f32, wz: f32) -> [f32; 3] {
+        let def = self.def();
+        let apply = match face_idx {
+            0 => def.tint_top,
+            1 => false,
+            _ => def.tint_side,
+        };
+        if !apply {
+            return [1.0, 1.0, 1.0];
+        }
+
+        // Gradiente suave de temperatura/umidade para variar entre planície verdejante e savana dourada
+        let temp = ((wx * 0.015).sin() * 0.5 + (wz * 0.015).cos() * 0.5) * 0.5 + 0.5;
+        let lush = [0.34, 0.78, 0.26];
+        let warm = [0.64, 0.76, 0.24];
+        [
+            lush[0] * (1.0 - temp) + warm[0] * temp,
+            lush[1] * (1.0 - temp) + warm[1] * temp,
+            lush[2] * (1.0 - temp) + warm[2] * temp,
+        ]
     }
 }

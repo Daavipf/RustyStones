@@ -4,6 +4,7 @@ use crate::ecs::Entity;
 
 use super::block::BlockId;
 use super::chunk::{Chunk, ChunkCoord, CHUNK_HEIGHT, CHUNK_SIZE};
+use super::lighting::MAX_SKYLIGHT;
 
 #[derive(Default)]
 pub struct VoxelWorld {
@@ -30,6 +31,23 @@ impl VoxelWorld {
             .map_or(BlockId::Air, |c| c.get(lx, wy as usize, lz))
     }
 
+    pub fn get_skylight(&self, wx: i32, wy: i32, wz: i32) -> u8 {
+        if wy >= CHUNK_HEIGHT as i32 {
+            return MAX_SKYLIGHT;
+        }
+        if wy < 0 {
+            return 0;
+        }
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+
+        self.chunk_data
+            .get(&ChunkCoord { x: cx, z: cz })
+            .map_or(MAX_SKYLIGHT, |c| c.get_skylight(lx, wy as usize, lz))
+    }
+
     pub fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) -> bool {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return false;
@@ -49,6 +67,7 @@ impl VoxelWorld {
         }
 
         chunk.set(lx, wy as usize, lz, block);
+        chunk.recompute_column_skylight(lx, lz);
         chunk.dirty = true;
 
         if lx == 0 {

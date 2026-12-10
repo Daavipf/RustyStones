@@ -4,7 +4,9 @@ use std::mem::size_of;
 #[derive(Copy, Clone)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    pub color: [f32; 3],
+    pub uv: [f32; 2],
+    pub tint: [f32; 3],
+    pub light: f32,
 }
 
 pub struct ChunkMesh {
@@ -44,17 +46,42 @@ impl ChunkMesh {
             );
 
             let stride = size_of::<Vertex>() as i32;
+
+            // location 0: aPos (vec3)
             gl::EnableVertexAttribArray(0);
             gl::VertexAttribPointer(0, 3, gl::FLOAT, gl::FALSE, stride, std::ptr::null());
 
+            // location 1: aUv (vec2)
             gl::EnableVertexAttribArray(1);
             gl::VertexAttribPointer(
                 1,
-                3,
+                2,
                 gl::FLOAT,
                 gl::FALSE,
                 stride,
                 (3 * size_of::<f32>()) as *const _,
+            );
+
+            // location 2: aTint (vec3)
+            gl::EnableVertexAttribArray(2);
+            gl::VertexAttribPointer(
+                2,
+                3,
+                gl::FLOAT,
+                gl::FALSE,
+                stride,
+                (5 * size_of::<f32>()) as *const _,
+            );
+
+            // location 3: aLight (float: AO * Skylight)
+            gl::EnableVertexAttribArray(3);
+            gl::VertexAttribPointer(
+                3,
+                1,
+                gl::FLOAT,
+                gl::FALSE,
+                stride,
+                (8 * size_of::<f32>()) as *const _,
             );
 
             gl::BindVertexArray(0);

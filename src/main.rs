@@ -9,6 +9,7 @@ mod voxel;
 use ecs::{Schedule, Stage, World};
 use glfw::Context;
 use platform::{InputState, PlatformWindow, Time};
+use render::SkyState;
 use systems::{
     chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
     input::{poll_input_system, swap_buffers_system},
@@ -31,6 +32,7 @@ fn main() {
     world.insert_resource(Time::new(now));
     world.insert_resource(VoxelWorld::new());
     world.insert_resource(BlockInteraction::default());
+    world.insert_resource(SkyState::default());
 
     let mut schedule = Schedule::new();
     schedule.add_system(Stage::Startup, init_renderer_system);

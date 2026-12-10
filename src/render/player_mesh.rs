@@ -14,6 +14,8 @@ impl PlayerMesh {
         let min = [-w, 0.0, -w];
         let max = [w, height, w];
         let base_color = [0.85, 0.35, 0.25];
+        // Tile 0 do atlas é branco sólido
+        let uv = [0.02, 0.02];
 
         let faces: [([[f32; 3]; 4], f32); 6] = [
             // +Y
@@ -79,14 +81,14 @@ impl PlayerMesh {
         ];
 
         for (corners, shade) in faces {
-            let color = [
-                base_color[0] * shade,
-                base_color[1] * shade,
-                base_color[2] * shade,
-            ];
             let start = vertices.len() as u32;
             for c in corners {
-                vertices.push(Vertex { pos: c, color });
+                vertices.push(Vertex {
+                    pos: c,
+                    uv,
+                    tint: base_color,
+                    light: shade,
+                });
             }
             indices.extend_from_slice(&[start, start + 1, start + 2, start + 2, start + 3, start]);
         }

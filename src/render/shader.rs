@@ -60,6 +60,30 @@ impl ShaderProgram {
             gl::UniformMatrix4fv(loc, 1, gl::FALSE, mat.as_ptr());
         }
     }
+
+    pub fn set_int(&self, name: &str, val: i32) {
+        let c_name = CString::new(name).unwrap();
+        unsafe {
+            let loc = gl::GetUniformLocation(self.id, c_name.as_ptr());
+            gl::Uniform1i(loc, val);
+        }
+    }
+
+    pub fn set_float(&self, name: &str, val: f32) {
+        let c_name = CString::new(name).unwrap();
+        unsafe {
+            let loc = gl::GetUniformLocation(self.id, c_name.as_ptr());
+            gl::Uniform1f(loc, val);
+        }
+    }
+
+    pub fn set_vec3(&self, name: &str, v: [f32; 3]) {
+        let c_name = CString::new(name).unwrap();
+        unsafe {
+            let loc = gl::GetUniformLocation(self.id, c_name.as_ptr());
+            gl::Uniform3f(loc, v[0], v[1], v[2]);
+        }
+    }
 }
 
 impl Drop for ShaderProgram {

@@ -1,4 +1,5 @@
 use super::block::BlockId;
+use super::lighting::MAX_SKYLIGHT;
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_HEIGHT: usize = 64;
@@ -13,6 +14,7 @@ pub struct ChunkCoord {
 pub struct Chunk {
     pub coord: ChunkCoord,
     pub blocks: Box<[BlockId; CHUNK_VOLUME]>,
+    pub skylight: Box<[u8; CHUNK_VOLUME]>,
     pub dirty: bool,
 }
 
@@ -21,6 +23,7 @@ impl Chunk {
         Self {
             coord,
             blocks: Box::new([BlockId::Air; CHUNK_VOLUME]),
+            skylight: Box::new([MAX_SKYLIGHT; CHUNK_VOLUME]),
             dirty: true,
         }
     }
@@ -38,6 +41,32 @@ impl Chunk {
     #[inline]
     pub fn set(&mut self, x: usize, y: usize, z: usize, block: BlockId) {
         self.blocks[Self::index(x, y, z)] = block;
+    }
+
+    #[inline]
+    pub fn get_skylight(&self, x: usize, y: usize, z: usize) -> u8 {
+        self.skylight[Self::index(x, y, z)]
+    }
+
+    pub fn recompute_column_skylight(&mut self, x: usize, z: usize) {
+        let mut light = MAX_SKYLIGHT;
+        for y in (0..CHUNK_HEIGHT).rev() {
+            let block = self.get(x, y, z);
+            if block.is_opaque() {
+                light = 0;
+            } else if block.def().transparent && block != BlockId::Air {
+                light = light.saturating_sub(1);
+            }
+            self.skylight[Self::index(x, y, z)] = light;
+        }
+    }
+
+    pub fn recompute_all_skylight(&mut self) {
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                self.recompute_column_skylight(x, z);
+            }
+        }
     }
 
     pub fn generate_terrain(&mut self) {
@@ -65,6 +94,7 @@ impl Chunk {
                 }
             }
         }
+        self.recompute_all_skylight();
         self.dirty = true;
     }
 }
