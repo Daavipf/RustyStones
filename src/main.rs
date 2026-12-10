@@ -1,3 +1,4 @@
+mod components;
 mod ecs;
 mod math;
 mod platform;
@@ -9,9 +10,12 @@ use ecs::{Schedule, Stage, World};
 use glfw::Context;
 use platform::{InputState, PlatformWindow, Time};
 use systems::{
-    camera::{spawn_camera_system, update_camera_system},
     chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
     input::{poll_input_system, swap_buffers_system},
+    player::{
+        player_movement_system, player_physics_system, spawn_player_system,
+        update_player_camera_system,
+    },
     render::{init_renderer_system, render_world_system},
 };
 use voxel::VoxelWorld;
@@ -28,12 +32,16 @@ fn main() {
 
     let mut schedule = Schedule::new();
     schedule.add_system(Stage::Startup, init_renderer_system);
-    schedule.add_system(Stage::Startup, spawn_camera_system);
     schedule.add_system(Stage::Startup, init_chunks_system);
+    schedule.add_system(Stage::Startup, spawn_player_system);
 
     schedule.add_system(Stage::Input, poll_input_system);
-    schedule.add_system(Stage::Update, update_camera_system);
+
+    schedule.add_system(Stage::Update, player_movement_system);
+    schedule.add_system(Stage::Update, player_physics_system);
+    schedule.add_system(Stage::Update, update_player_camera_system);
     schedule.add_system(Stage::Update, rebuild_dirty_chunks_system);
+
     schedule.add_system(Stage::Render, render_world_system);
     schedule.add_system(Stage::Render, swap_buffers_system);
 

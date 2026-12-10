@@ -24,7 +24,11 @@ pub fn poll_input_system(world: &mut World) {
         }
     }
 
-    world.resource_mut::<InputState>().mouse_delta = (0.0, 0.0);
+    {
+        let input = world.resource_mut::<InputState>();
+        input.mouse_delta = (0.0, 0.0);
+        input.keys_just_pressed.clear();
+    }
 
     let mut polled = Vec::new();
     {

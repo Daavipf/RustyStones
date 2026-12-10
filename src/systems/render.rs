@@ -1,9 +1,8 @@
+use crate::components::{CameraPerspective, Collider, PlayerCamera, Transform};
 use crate::ecs::World;
 use crate::math::{Mat4, Vec3};
 use crate::platform::InputState;
-use crate::render::{ChunkMesh, ShaderProgram};
-
-use super::camera::FlyCamera;
+use crate::render::{ChunkMesh, PlayerMesh, ShaderProgram};
 
 const VERT_SHADER: &str = r#"
 #version 330 core
@@ -12,10 +11,11 @@ layout (location = 1) in vec3 aColor;
 
 out vec3 vColor;
 uniform mat4 uViewProj;
+uniform mat4 uModel;
 
 void main() {
     vColor = aColor;
-    gl_Position = uViewProj * vec4(aPos, 1.0);
+    gl_Position = uViewProj * uModel * vec4(aPos, 1.0);
 }
 "#;
 
@@ -29,6 +29,10 @@ void main() {
 }
 "#;
 
+const IDENTITY_MAT4: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
 pub fn init_renderer_system(world: &mut World) {
     let shader = ShaderProgram::new(VERT_SHADER, FRAG_SHADER);
     world.insert_resource(shader);
@@ -38,17 +42,17 @@ pub fn render_world_system(world: &mut World) {
     let (w, h) = world.resource::<InputState>().framebuffer_size;
     let aspect = w as f32 / h.max(1) as f32;
 
-    let Some(cam_storage) = world.get_storage::<FlyCamera>() else {
+    let Some(cam_storage) = world.get_storage::<PlayerCamera>() else {
         return;
     };
-    let Some((_, cam)) = cam_storage.iter().next() else {
+    let Some((player_entity, cam)) = cam_storage.iter().next() else {
         return;
     };
 
     let proj = Mat4::perspective(cam.fov_deg.to_radians(), aspect, 0.1, 512.0);
     let view = Mat4::look_at(
-        cam.position,
-        cam.position.add(cam.forward()),
+        cam.computed_eye,
+        cam.computed_target,
         Vec3::new(0.0, 1.0, 0.0),
     );
     let view_proj = proj.mul(view);
@@ -61,10 +65,30 @@ pub fn render_world_system(world: &mut World) {
     let shader = world.resource::<ShaderProgram>();
     shader.bind();
     shader.set_mat4("uViewProj", &view_proj.0);
+    shader.set_mat4("uModel", &IDENTITY_MAT4);
 
     if let Some(meshes) = world.get_storage::<ChunkMesh>() {
         for (_, mesh) in meshes.iter() {
             mesh.draw();
+        }
+    }
+
+    if cam.perspective != CameraPerspective::FirstPerson {
+        if let (Some(transforms), Some(colliders), Some(player_meshes)) = (
+            world.get_storage::<Transform>(),
+            world.get_storage::<Collider>(),
+            world.get_storage::<PlayerMesh>(),
+        ) {
+            if let (Some(t), Some(col), Some(pm)) = (
+                transforms.get(player_entity),
+                colliders.get(player_entity),
+                player_meshes.get(player_entity),
+            ) {
+                let scale_y = (col.half_extents.y * 2.0) / col.standing_height;
+                let model = pm.draw_at(t.position, t.yaw, scale_y);
+                shader.set_mat4("uModel", &model);
+                pm.mesh.draw();
+            }
         }
     }
 }

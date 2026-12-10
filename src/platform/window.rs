@@ -47,6 +47,7 @@ impl PlatformWindow {
 #[derive(Default)]
 pub struct InputState {
     pub keys_down: HashSet<Key>,
+    pub keys_just_pressed: HashSet<Key>,
     pub mouse_delta: (f32, f32),
     pub last_cursor: Option<(f64, f64)>,
     pub framebuffer_size: (i32, i32),
@@ -65,6 +66,10 @@ impl InputState {
         self.keys_down.contains(&key)
     }
 
+    pub fn is_key_just_pressed(&self, key: Key) -> bool {
+        self.keys_just_pressed.contains(&key)
+    }
+
     pub fn process_event(&mut self, event: WindowEvent, window: &mut PWindow) {
         match event {
             WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
@@ -72,7 +77,9 @@ impl InputState {
                 window.set_should_close(true);
             }
             WindowEvent::Key(key, _, Action::Press, _) => {
-                self.keys_down.insert(key);
+                if self.keys_down.insert(key) {
+                    self.keys_just_pressed.insert(key);
+                }
             }
             WindowEvent::Key(key, _, Action::Release, _) => {
                 self.keys_down.remove(&key);
