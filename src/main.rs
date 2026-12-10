@@ -9,9 +9,10 @@ mod voxel;
 use ecs::{Schedule, Stage, World};
 use glfw::Context;
 use platform::{InputState, PlatformWindow, Time};
-use render::SkyState;
+use render::WorldTime;
 use systems::{
     chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
+    debug::{debug_hud_toggle_system, DebugHudState},
     input::{poll_input_system, swap_buffers_system},
     interaction::{block_interaction_system, init_overlay_system, BlockInteraction},
     player::{
@@ -32,7 +33,8 @@ fn main() {
     world.insert_resource(Time::new(now));
     world.insert_resource(VoxelWorld::new());
     world.insert_resource(BlockInteraction::default());
-    world.insert_resource(SkyState::default());
+    world.insert_resource(WorldTime::default());
+    world.insert_resource(DebugHudState::default());
 
     let mut schedule = Schedule::new();
     schedule.add_system(Stage::Startup, init_renderer_system);
@@ -42,6 +44,7 @@ fn main() {
 
     schedule.add_system(Stage::Input, poll_input_system);
 
+    schedule.add_system(Stage::Update, debug_hud_toggle_system);
     schedule.add_system(Stage::Update, player_movement_system);
     schedule.add_system(Stage::Update, player_physics_system);
     schedule.add_system(Stage::Update, update_player_camera_system);

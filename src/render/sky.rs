@@ -1,3 +1,5 @@
+use std::f32::consts::TAU;
+
 use crate::math::{Mat4, Vec3};
 use crate::render::ShaderProgram;
 
@@ -24,6 +26,8 @@ out vec4 FragColor;
 uniform mat4 uInvViewProj;
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
+uniform vec3 uFogColor;
+uniform float uSkylight;
 uniform float uTime;
 
 float hash21(vec2 p) {
@@ -61,35 +65,29 @@ void main() {
 
     float sunHeight = uSunDir.y;
     float dayFactor = smoothstep(-0.22, 0.28, sunHeight);
-    float sunsetFactor = exp(-pow((sunHeight - 0.02) * 5.5, 2.0));
+    float twilightFactor = exp(-pow((sunHeight - 0.01) * 5.2, 2.0));
 
-    // Gradiente Rayleigh + Mie do céu
-    vec3 dayZenith   = vec3(0.20, 0.48, 0.88);
-    vec3 dayHorizon  = vec3(0.62, 0.82, 0.96);
-    vec3 nightZenith = vec3(0.015, 0.025, 0.06);
-    vec3 nightHoriz  = vec3(0.04, 0.06, 0.12);
-    vec3 sunsetTint  = vec3(0.96, 0.42, 0.16);
-
-    vec3 zenith  = mix(nightZenith, dayZenith, dayFactor);
-    vec3 horizon = mix(nightHoriz, dayHorizon, dayFactor);
-    horizon = mix(horizon, sunsetTint, sunsetFactor * 0.65);
+    vec3 dayZenith   = vec3(0.18, 0.46, 0.88);
+    vec3 nightZenith = vec3(0.012, 0.020, 0.055);
+    vec3 zenith      = mix(nightZenith, dayZenith, dayFactor);
+    vec3 horizon     = uFogColor;
 
     float upFactor = clamp(rayDir.y, 0.0, 1.0);
     vec3 skyColor = mix(horizon, zenith, pow(upFactor, 0.55));
 
-    // Dispersão frontal ao redor do sol
+    // Dispersão Mie frontal ao redor do sol (amanhecer/entardecer/dia)
     float sunDot = max(dot(rayDir, uSunDir), 0.0);
-    skyColor += mix(vec3(1.0, 0.45, 0.15), vec3(1.0, 0.92, 0.72), dayFactor)
-                * pow(sunDot, 12.0) * 0.35;
+    vec3 scatterTint = mix(vec3(1.0, 0.42, 0.14), vec3(1.0, 0.92, 0.72), dayFactor);
+    skyColor += scatterTint * pow(sunDot, 10.0) * (0.30 + twilightFactor * 0.35);
 
-    // Disco solar e halo
+    // Disco solar
     float sunDisk = smoothstep(0.9985, 0.9993, dot(rayDir, uSunDir));
-    skyColor += vec3(1.6, 1.45, 1.15) * sunDisk;
+    skyColor += vec3(1.65, 1.45, 1.15) * sunDisk * smoothstep(-0.12, 0.05, sunHeight);
 
     // Disco lunar oposto ao sol
     vec3 moonDir = -uSunDir;
     float moonDisk = smoothstep(0.9988, 0.9994, dot(rayDir, moonDir));
-    skyColor += vec3(0.75, 0.85, 1.05) * moonDisk * (1.0 - dayFactor * 0.7);
+    skyColor += vec3(0.75, 0.85, 1.05) * moonDisk * (1.0 - dayFactor * 0.75);
 
     // Estrelas noturnas
     if (dayFactor < 0.45 && rayDir.y > 0.05) {
@@ -101,7 +99,7 @@ void main() {
         }
     }
 
-    // Camada de nuvens volumétricas/planas em y = 96.0
+    // Nuvens em y = 96.0
     if (rayDir.y > 0.03) {
         float cloudPlaneY = 96.0;
         float t = (cloudPlaneY - uCamPos.y) / rayDir.y;
@@ -111,12 +109,11 @@ void main() {
             float detail  = fbmClouds(cloudUv * 2.4 - vec2(uTime * 0.006, 0.0));
             float coverage = smoothstep(0.50, 0.76, density * 0.8 + detail * 0.25);
 
-            // Auto-sombreamento volumétrico simples nas nuvens
             float lightSample = fbmClouds(cloudUv + uSunDir.xz * 0.035);
             float selfShadow = clamp(0.72 + (density - lightSample) * 1.4, 0.45, 1.1);
 
-            vec3 cloudLit = mix(vec3(0.14, 0.17, 0.25), vec3(0.98, 0.97, 0.95), dayFactor);
-            cloudLit = mix(cloudLit, vec3(1.0, 0.62, 0.38), sunsetFactor * 0.55);
+            vec3 cloudLit = mix(vec3(0.13, 0.16, 0.24), vec3(0.98, 0.97, 0.95), uSkylight);
+            cloudLit = mix(cloudLit, vec3(1.0, 0.58, 0.34), twilightFactor * 0.60);
             cloudLit *= selfShadow;
 
             float distFade = exp(-t * 0.0012);
@@ -124,51 +121,113 @@ void main() {
         }
     }
 
-    // Abaixo do horizonte mistura suavemente com a cor do horizonte
+    // Abaixo do horizonte mistura suavemente com a neblina
     if (rayDir.y < 0.0) {
-        skyColor = mix(horizon, horizon * 0.65, clamp(-rayDir.y * 3.0, 0.0, 1.0));
+        skyColor = mix(horizon, horizon * 0.68, clamp(-rayDir.y * 3.0, 0.0, 1.0));
     }
 
     FragColor = vec4(skyColor, 1.0);
 }
 "#;
 
-pub struct SkyState {
-    pub time_of_day: f32, // 0.0..1.0 (0.25 = meio-dia, 0.75 = meia-noite)
+/// Resource global responsável pelo ciclo dia/amanhecer/entardecer/noite.
+/// `time_of_day`: 0.00 = 06:00 (amanhecer), 0.25 = 12:00 (meio-dia),
+///                0.50 = 18:00 (entardecer), 0.75 = 00:00 (meia-noite).
+pub struct WorldTime {
+    pub time_of_day: f32,
     pub day_speed: f32,
+    pub day_count: u32,
     pub elapsed: f32,
+    pub sun_angle_rad: f32,
+    pub sun_direction: Vec3,
+    pub skylight_intensity: f32,
+    pub fog_color: [f32; 3],
 }
 
-impl Default for SkyState {
+impl Default for WorldTime {
     fn default() -> Self {
-        Self {
-            time_of_day: 0.22, // Manhã clara inicial
-            day_speed: 1.0 / 360.0,
+        let mut wt = Self {
+            time_of_day: 0.04,      // Amanhecer inicial para evidenciar a transição contínua
+            day_speed: 1.0 / 180.0, // Ciclo completo de 24h em 3 minutos reais
+            day_count: 1,
             elapsed: 0.0,
-        }
+            sun_angle_rad: 0.0,
+            sun_direction: Vec3::new(0.0, 1.0, 0.0),
+            skylight_intensity: 1.0,
+            fog_color: [0.62, 0.82, 0.96],
+        };
+        wt.recompute_atmosphere();
+        wt
     }
 }
 
-impl SkyState {
-    pub fn sun_direction(&self) -> Vec3 {
-        let angle = self.time_of_day * std::f32::consts::TAU;
-        Vec3::new(angle.cos() * 0.85, angle.sin(), 0.35).normalize()
+impl WorldTime {
+    pub fn advance(&mut self, dt: f32) {
+        self.elapsed += dt;
+        let next = self.time_of_day + self.day_speed * dt;
+        if next >= 1.0 {
+            self.day_count += next.floor() as u32;
+        }
+        self.time_of_day = next.rem_euclid(1.0);
+        self.recompute_atmosphere();
     }
 
-    pub fn daylight_factor(&self) -> f32 {
-        let sun_y = self.sun_direction().y;
-        ((sun_y + 0.22) / 0.50).clamp(0.15, 1.0)
+    pub fn add_time_offset(&mut self, delta_fraction: f32) {
+        let next = self.time_of_day + delta_fraction;
+        if next >= 1.0 {
+            self.day_count += next.floor() as u32;
+        }
+        self.time_of_day = next.rem_euclid(1.0);
+        self.recompute_atmosphere();
     }
 
-    pub fn horizon_color(&self) -> [f32; 3] {
-        let sun_y = self.sun_direction().y;
-        let day = ((sun_y + 0.22) / 0.50).clamp(0.0, 1.0);
-        let sunset = (-((sun_y - 0.02) * 5.5).powi(2)).exp() * 0.65;
+    pub fn recompute_atmosphere(&mut self) {
+        // 0.0 -> 0 rad (nascer do sol no horizonte Leste), 0.25 -> PI/2 (zênite),
+        // 0.50 -> PI (poente no horizonte Oeste), 0.75 -> 3*PI/2 (nadir)
+        self.sun_angle_rad = self.time_of_day * TAU;
+        let (sin_a, cos_a) = self.sun_angle_rad.sin_cos();
 
-        let r = (0.04 * (1.0 - day) + 0.62 * day) * (1.0 - sunset) + 0.96 * sunset;
-        let g = (0.06 * (1.0 - day) + 0.82 * day) * (1.0 - sunset) + 0.42 * sunset;
-        let b = (0.12 * (1.0 - day) + 0.96 * day) * (1.0 - sunset) + 0.16 * sunset;
-        [r, g, b]
+        self.sun_direction = Vec3::new(cos_a * 0.92, sin_a, 0.32).normalize();
+        let sun_y = self.sun_direction.y;
+
+        // Curva suave de intensidade luminosa do céu (0.14 à noite até 1.00 ao meio-dia)
+        let raw_day = ((sun_y + 0.24) / 0.52).clamp(0.0, 1.0);
+        let smooth_day = raw_day * raw_day * (3.0 - 2.0 * raw_day);
+        self.skylight_intensity = 0.14 + smooth_day * 0.86;
+
+        // Cor da neblina/horizonte combinando dia, noite e pico dourado/alaranjado no horizonte
+        let twilight = (-((sun_y - 0.01) * 5.2).powi(2)).exp() * 0.72;
+        let base_r = 0.035 * (1.0 - smooth_day) + 0.62 * smooth_day;
+        let base_g = 0.055 * (1.0 - smooth_day) + 0.82 * smooth_day;
+        let base_b = 0.115 * (1.0 - smooth_day) + 0.96 * smooth_day;
+
+        self.fog_color = [
+            base_r * (1.0 - twilight) + 0.96 * twilight,
+            base_g * (1.0 - twilight) + 0.44 * twilight,
+            base_b * (1.0 - twilight) + 0.18 * twilight,
+        ];
+    }
+
+    /// Retorna `(hora, minuto)` no formato 24h (0.00 = 06:00, 0.25 = 12:00, 0.75 = 00:00).
+    pub fn clock_hm(&self) -> (u32, u32) {
+        let shifted = (self.time_of_day + 0.25).fract();
+        let total_minutes = (shifted * 1440.0).floor() as u32;
+        ((total_minutes / 60) % 24, total_minutes % 60)
+    }
+
+    pub fn period_label(&self) -> &'static str {
+        let sun_y = self.sun_direction.y;
+        if sun_y > 0.22 {
+            "Dia"
+        } else if sun_y > -0.18 {
+            if self.sun_angle_rad.cos() >= 0.0 {
+                "Amanhecer"
+            } else {
+                "Entardecer"
+            }
+        } else {
+            "Noite"
+        }
     }
 }
 
@@ -187,16 +246,19 @@ impl SkyRenderer {
         Self { shader, vao }
     }
 
-    pub fn draw(&self, view_proj: &Mat4, cam_pos: Vec3, sky: &SkyState) {
+    pub fn draw(&self, view_proj: &Mat4, cam_pos: Vec3, world_time: &WorldTime) {
         let inv_vp = view_proj.inverse();
-        let sun = sky.sun_direction();
+        let sun = world_time.sun_direction;
 
         self.shader.bind();
         self.shader.set_mat4("uInvViewProj", &inv_vp.0);
         self.shader
             .set_vec3("uCamPos", [cam_pos.x, cam_pos.y, cam_pos.z]);
         self.shader.set_vec3("uSunDir", [sun.x, sun.y, sun.z]);
-        self.shader.set_float("uTime", sky.elapsed);
+        self.shader.set_vec3("uFogColor", world_time.fog_color);
+        self.shader
+            .set_float("uSkylight", world_time.skylight_intensity);
+        self.shader.set_float("uTime", world_time.elapsed);
 
         unsafe {
             gl::DepthMask(gl::FALSE);

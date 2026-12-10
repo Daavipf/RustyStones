@@ -3,9 +3,12 @@ use crate::ecs::World;
 use crate::math::{Mat4, Vec3};
 use crate::platform::{InputState, Time};
 use crate::render::{
-    ChunkMesh, OverlayRenderer, PlayerMesh, ShaderProgram, SkyRenderer, SkyState, TextureAtlas,
+    BitmapTextRenderer, ChunkMesh, OverlayRenderer, PlayerMesh, ShaderProgram, SkyRenderer,
+    TextureAtlas, WorldTime,
 };
+use crate::systems::debug::DebugHudState;
 use crate::systems::interaction::BlockInteraction;
+use crate::voxel::CHUNK_SIZE;
 
 const VERT_SHADER: &str = r#"
 #version 330 core
@@ -52,11 +55,11 @@ void main() {
         discard;
     }
 
-    // Iluminação combinada: skylight modulada pelo ciclo dia/noite + luz ambiente mínima noturna
+    // Iluminação combinada: skylight modulada pela intensidade solar do WorldTime
     float effectiveLight = max(vLight * uDaylight, 0.11);
     vec3 litColor = texel.rgb * vTint * effectiveLight;
 
-    // Neblina atmosférica sincronizada com a cor do horizonte
+    // Neblina atmosférica sincronizada com WorldTime::fog_color
     float dist = length(vWorldPos - uCamPos);
     float fogFactor = clamp((dist - 48.0) / 48.0, 0.0, 1.0);
     vec3 finalColor = mix(litColor, uFogColor, fogFactor * fogFactor);
@@ -73,6 +76,7 @@ pub fn init_renderer_system(world: &mut World) {
     let shader = ShaderProgram::new(VERT_SHADER, FRAG_SHADER);
     let atlas = TextureAtlas::new();
     let sky_renderer = SkyRenderer::new();
+    let text_renderer = BitmapTextRenderer::new();
 
     unsafe {
         gl::Enable(gl::BLEND);
@@ -82,15 +86,13 @@ pub fn init_renderer_system(world: &mut World) {
     world.insert_resource(shader);
     world.insert_resource(atlas);
     world.insert_resource(sky_renderer);
+    world.insert_resource(text_renderer);
 }
 
 pub fn render_world_system(world: &mut World) {
     let dt = world.resource::<Time>().delta;
-    {
-        let sky = world.resource_mut::<SkyState>();
-        sky.elapsed += dt;
-        sky.time_of_day = (sky.time_of_day + sky.day_speed * dt).fract();
-    }
+    let fps = world.resource::<Time>().fps;
+    world.resource_mut::<WorldTime>().advance(dt);
 
     let (w, h) = world.resource::<InputState>().framebuffer_size;
     let aspect = w as f32 / h.max(1) as f32;
@@ -111,9 +113,9 @@ pub fn render_world_system(world: &mut World) {
     );
     let view_proj = proj.mul(view);
 
-    let (daylight, fog_color) = {
-        let sky = world.resource::<SkyState>();
-        (sky.daylight_factor(), sky.horizon_color())
+    let (skylight, fog_color) = {
+        let wt = world.resource::<WorldTime>();
+        (wt.skylight_intensity, wt.fog_color)
     };
 
     unsafe {
@@ -121,11 +123,11 @@ pub fn render_world_system(world: &mut World) {
         gl::Clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
     }
 
-    // 1. Céu atmosférico dinâmico, sol/lua e nuvens
+    // 1. Céu atmosférico dinâmico, sol/lua e nuvens dirigidos por WorldTime
     {
-        let sky = world.resource::<SkyState>();
+        let wt = world.resource::<WorldTime>();
         let sky_renderer = world.resource::<SkyRenderer>();
-        sky_renderer.draw(&view_proj, cam.computed_eye, sky);
+        sky_renderer.draw(&view_proj, cam.computed_eye, wt);
     }
 
     // 2. Terreno voxel texturizado com atlas + mipmaps + tintura + AO/skylight
@@ -137,7 +139,7 @@ pub fn render_world_system(world: &mut World) {
     shader.set_int("uAtlas", 0);
     shader.set_mat4("uViewProj", &view_proj.0);
     shader.set_mat4("uModel", &IDENTITY_MAT4);
-    shader.set_float("uDaylight", daylight);
+    shader.set_float("uDaylight", skylight);
     shader.set_vec3("uFogColor", fog_color);
     shader.set_vec3(
         "uCamPos",
@@ -151,14 +153,18 @@ pub fn render_world_system(world: &mut World) {
     }
 
     // 3. Malha do jogador em terceira pessoa
+    let player_transform = world
+        .get_storage::<Transform>()
+        .and_then(|s| s.get(player_entity))
+        .copied();
+
     if cam.perspective != CameraPerspective::FirstPerson {
-        if let (Some(transforms), Some(colliders), Some(player_meshes)) = (
-            world.get_storage::<Transform>(),
+        if let (Some(t), Some(colliders), Some(player_meshes)) = (
+            player_transform,
             world.get_storage::<Collider>(),
             world.get_storage::<PlayerMesh>(),
         ) {
-            if let (Some(t), Some(col), Some(pm)) = (
-                transforms.get(player_entity),
+            if let (Some(col), Some(pm)) = (
                 colliders.get(player_entity),
                 player_meshes.get(player_entity),
             ) {
@@ -177,4 +183,55 @@ pub fn render_world_system(world: &mut World) {
         overlay.draw_block_selection(&view_proj.0, hit.block_pos, interaction.break_progress);
     }
     overlay.draw_crosshair(aspect);
+
+    // 5. Painel de depuração F3 com renderizador bitmap
+    if world.resource::<DebugHudState>().visible {
+        let pos = player_transform.map_or(cam.computed_eye, |t| t.position);
+        let bx = pos.x.floor() as i32;
+        let by = pos.y.floor() as i32;
+        let bz = pos.z.floor() as i32;
+        let cx = bx.div_euclid(CHUNK_SIZE as i32);
+        let cz = bz.div_euclid(CHUNK_SIZE as i32);
+        let lx = bx.rem_euclid(CHUNK_SIZE as i32);
+        let lz = bz.rem_euclid(CHUNK_SIZE as i32);
+
+        let wt = world.resource::<WorldTime>();
+        let (hh, mm) = wt.clock_hm();
+        let sun_deg = wt.sun_angle_rad.to_degrees();
+
+        let target_line = match interaction.target {
+            Some(hit) => format!(
+                "Target: {} ({}, {}, {})",
+                hit.block.def().name,
+                hit.block_pos[0],
+                hit.block_pos[1],
+                hit.block_pos[2]
+            ),
+            None => "Target: None".to_string(),
+        };
+
+        let lines = [
+            format!("Rusty Stones | FPS: {:.0}", fps),
+            format!("XYZ: {:.2} / {:.2} / {:.2}", pos.x, pos.y, pos.z),
+            format!("Chunk: ({}, {}) [local: {} {} {}]", cx, cz, lx, by, lz),
+            target_line,
+            format!(
+                "Clock: Day {} {:02}:{:02} ({}) | Sun: {:.0} deg | Sky: {:.0}%",
+                wt.day_count,
+                hh,
+                mm,
+                wt.period_label(),
+                sun_deg,
+                wt.skylight_intensity * 100.0
+            ),
+            format!(
+                "Hand: {} [1-4] | [F3] HUD | [F6/F7] Time",
+                interaction.selected_block.def().name
+            ),
+        ];
+
+        world
+            .resource::<BitmapTextRenderer>()
+            .draw_lines(w as f32, h as f32, 12.0, 12.0, 2.0, &lines);
+    }
 }

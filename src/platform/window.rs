@@ -125,6 +125,7 @@ pub struct Time {
     pub last_frame: f64,
     pub fps_timer: f32,
     pub frame_count: u32,
+    pub fps: f32,
 }
 
 impl Time {
@@ -134,6 +135,7 @@ impl Time {
             last_frame: now,
             fps_timer: 0.0,
             frame_count: 0,
+            fps: 60.0,
         }
     }
 }

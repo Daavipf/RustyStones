@@ -12,11 +12,11 @@ pub fn poll_input_system(world: &mut World) {
         time.fps_timer += time.delta;
         time.frame_count += 1;
 
-        if time.fps_timer >= 1.0 {
-            let fps = time.frame_count as f32 / time.fps_timer;
+        if time.fps_timer >= 0.5 {
+            time.fps = time.frame_count as f32 / time.fps_timer;
             time.fps_timer = 0.0;
             time.frame_count = 0;
-            let title = format!("Rusty Stones | FPS: {:.0}", fps);
+            let title = format!("Rusty Stones | FPS: {:.0}", time.fps);
             world
                 .resource_mut::<PlatformWindow>()
                 .window
