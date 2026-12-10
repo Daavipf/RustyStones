@@ -13,7 +13,7 @@ impl<G: TerrainGenerator> WorldService<G> {
             }
             if chunk.dirty {
                 chunk.dirty = false;
-                result.push(*coord);
+                result.push(coord);
             }
         }
         result

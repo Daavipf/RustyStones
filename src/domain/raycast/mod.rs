@@ -6,8 +6,8 @@ pub use voxel_dda::raycast_voxel;
 
 use glam::{IVec3, Vec3};
 
-use super::entity::Entity;
 use super::ports::WorldAccess;
+use crate::ecs::World;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RaycastHit {
@@ -18,7 +18,7 @@ pub struct RaycastHit {
 
 #[derive(Debug, Clone, Copy)]
 pub struct EntityHit {
-    pub entity_id: u64,
+    pub entity_index: u32,
     pub distance: f32,
 }
 
@@ -35,10 +35,10 @@ pub fn raycast_target(
     block_reach: f32,
     entity_reach: f32,
     world: &impl WorldAccess,
-    entities: &[Entity],
+    ecs: &World,
 ) -> (Option<RaycastHit>, Option<RayTarget>) {
     let block_hit = raycast_voxel(origin, dir, block_reach, world);
-    let entity_hit = raycast_entity(origin, dir, entity_reach, entities);
+    let entity_hit = raycast_entity(origin, dir, entity_reach, ecs);
 
     let resolved = match (entity_hit, block_hit) {
         (Some(e), Some(b)) => {

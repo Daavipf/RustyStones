@@ -2,8 +2,6 @@ mod ai;
 mod physics_step;
 mod world;
 
-pub use world::EntityWorld;
-
 use super::events::EventBus;
 use super::health::{DamageSource, Health};
 use super::physics::Aabb;

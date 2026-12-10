@@ -19,7 +19,7 @@ impl<G: TerrainGenerator> WorldService<G> {
                         x: center.x + dx,
                         z: center.z + dz,
                     };
-                    if !self.chunks.contains_key(&coord) {
+                    if !self.chunks.contains(coord) {
                         let mut chunk = Chunk::new(coord);
                         self.generator.generate(&mut chunk);
                         self.chunks.insert(coord, chunk);
@@ -34,11 +34,11 @@ impl<G: TerrainGenerator> WorldService<G> {
 
         let unload_dist = self.render_distance + 2;
         let mut unloaded = Vec::new();
-        self.chunks.retain(|coord, _| {
+        self.chunks.retain(|coord| {
             let keep = (coord.x - center.x).abs() <= unload_dist
                 && (coord.z - center.z).abs() <= unload_dist;
             if !keep {
-                unloaded.push(*coord);
+                unloaded.push(coord);
             }
             keep
         });

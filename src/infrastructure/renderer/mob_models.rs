@@ -11,6 +11,9 @@ use super::dynamic_3d::{
 };
 use super::{AtmosphereParams, GlRenderer};
 
+use crate::components::{Health, MobBrain, Transform, WalkAnimation};
+use crate::ecs::World;
+
 /// Definição declarativa de uma parte articulada de mob com Box-UV no padrão Minecraft.
 /// - `uv_origin`: coordenada `(tex_x, tex_y)` em pixels na textura base (`64x32` ou `64x64`).
 /// - `uv_dims`: dimensões `[w, h, d]` em texels no layout UV unwrap do Minecraft.
@@ -241,23 +244,28 @@ fn base_parts_for_mob(kind: MobKind) -> &'static [MobPartDef] {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_mob_parts(
     verts: &mut Vec<Vertex>,
-    ent: &Entity,
+    kind: MobKind,
+    position: Vec3,
+    yaw: f32,
+    invuln_timer: f32,
+    walk_anim_phase: f32,
     parts: &[MobPartDef],
     tex_w: u32,
     tex_h: u32,
     world: &impl WorldAccess,
 ) {
-    let rot_y = Quat::from_rotation_y(-ent.yaw);
-    let hurt_flash = if ent.health.is_invulnerable() {
-        0.45 + 0.25 * (ent.health.invulnerability_timer * 24.0).sin().abs()
+    let rot_y = Quat::from_rotation_y(-yaw);
+    let hurt_flash = if invuln_timer > 0.0 {
+        0.45 + 0.25 * (invuln_timer * 24.0).sin().abs()
     } else {
         0.0
     };
-    let swing = ent.walk_anim_phase.sin() * 0.45;
-    let (_, height) = ent.kind.dimensions();
-    let sample_pos = ent.position + Vec3::new(0.0, height * 0.5, 0.0);
+    let swing = walk_anim_phase.sin() * 0.45;
+    let (_, height) = kind.dimensions();
+    let sample_pos = position + Vec3::new(0.0, height * 0.5, 0.0);
     let sky_light = sample_normalized_sky_light(world, sample_pos);
 
     for part in parts {
@@ -275,7 +283,7 @@ fn emit_mob_parts(
         } else {
             Quat::IDENTITY
         };
-        let world_offset = ent.position + (rot_y * Vec3::from(part.offset));
+        let world_offset = position + (rot_y * Vec3::from(part.offset));
         push_box_uv_cube(
             verts,
             world_offset,
@@ -291,38 +299,87 @@ fn emit_mob_parts(
 pub fn build_entity_vertices_for_skin(
     verts: &mut Vec<Vertex>,
     entity_atlas: &EntityTextureAtlas,
-    entities: &[Entity],
+    ecs: &World,
     skin_key: EntitySkinKey,
     world: &impl WorldAccess,
 ) {
-    for ent in entities {
+    let (Some(mobs), Some(transforms)) = (ecs.storage::<MobBrain>(), ecs.storage::<Transform>())
+    else {
+        return;
+    };
+    let healths = ecs.storage::<Health>();
+    let anims = ecs.storage::<WalkAnimation>();
+
+    for (idx, brain) in mobs.iter() {
+        let Some(transform) = transforms.get(idx) else {
+            continue;
+        };
+        let invuln = healths
+            .and_then(|s| s.get(idx))
+            .map(|h| h.invuln_timer)
+            .unwrap_or(0.0);
+        let phase = anims
+            .and_then(|s| s.get(idx))
+            .map(|a| a.phase)
+            .unwrap_or(0.0);
+
         match skin_key {
-            EntitySkinKey::Pig if ent.kind == MobKind::Pig => {
+            EntitySkinKey::Pig if brain.kind == MobKind::Pig => {
                 let (tw, th) = entity_atlas.skin_dimensions(MobKind::Pig);
-                emit_mob_parts(verts, ent, base_parts_for_mob(MobKind::Pig), tw, th, world);
+                emit_mob_parts(
+                    verts,
+                    MobKind::Pig,
+                    transform.position,
+                    transform.yaw,
+                    invuln,
+                    phase,
+                    base_parts_for_mob(MobKind::Pig),
+                    tw,
+                    th,
+                    world,
+                );
             }
-            EntitySkinKey::Sheep if ent.kind == MobKind::Sheep => {
+            EntitySkinKey::Sheep if brain.kind == MobKind::Sheep => {
                 let (tw, th) = entity_atlas.skin_dimensions(MobKind::Sheep);
                 emit_mob_parts(
                     verts,
-                    ent,
+                    MobKind::Sheep,
+                    transform.position,
+                    transform.yaw,
+                    invuln,
+                    phase,
                     base_parts_for_mob(MobKind::Sheep),
                     tw,
                     th,
                     world,
                 );
             }
-            EntitySkinKey::SheepFur if ent.kind == MobKind::Sheep => {
+            EntitySkinKey::SheepFur if brain.kind == MobKind::Sheep => {
                 let (tw, th) = entity_atlas
                     .fur_dimensions(MobKind::Sheep)
                     .unwrap_or((64, 32));
-                emit_mob_parts(verts, ent, SHEEP_FUR_PARTS, tw, th, world);
+                emit_mob_parts(
+                    verts,
+                    MobKind::Sheep,
+                    transform.position,
+                    transform.yaw,
+                    invuln,
+                    phase,
+                    SHEEP_FUR_PARTS,
+                    tw,
+                    th,
+                    world,
+                );
             }
-            EntitySkinKey::Zombie if ent.kind == MobKind::Zombie => {
+            EntitySkinKey::Zombie if brain.kind == MobKind::Zombie => {
                 let (tw, th) = entity_atlas.skin_dimensions(MobKind::Zombie);
                 emit_mob_parts(
                     verts,
-                    ent,
+                    MobKind::Zombie,
+                    transform.position,
+                    transform.yaw,
+                    invuln,
+                    phase,
                     base_parts_for_mob(MobKind::Zombie),
                     tw,
                     th,
@@ -339,11 +396,14 @@ impl GlRenderer {
         &mut self,
         gl: &glow::Context,
         mvp: Mat4,
-        entities: &[Entity],
+        ecs: &World,
         world: &impl WorldAccess,
         atmosphere: AtmosphereParams,
     ) {
-        if entities.is_empty() {
+        let Some(mobs) = ecs.storage::<MobBrain>() else {
+            return;
+        };
+        if mobs.is_empty() {
             return;
         }
         let mut scratch = std::mem::take(&mut self.dynamic_3d_scratch);
@@ -353,13 +413,7 @@ impl GlRenderer {
                 continue;
             };
             scratch.clear();
-            build_entity_vertices_for_skin(
-                &mut scratch,
-                &self.entity_atlas,
-                entities,
-                skin_key,
-                world,
-            );
+            build_entity_vertices_for_skin(&mut scratch, &self.entity_atlas, ecs, skin_key, world);
             flush_dynamic_3d_batch_with_texture(gl, self, mvp, atmosphere, &scratch, texture);
         }
 

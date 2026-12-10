@@ -5,10 +5,8 @@ use crate::domain::block::{BlockId, BlockInteraction};
 use crate::domain::block_breaking::{BlockBreaker, BreakOutcome};
 use crate::domain::crafting::catalog::RecipeCatalog;
 use crate::domain::crafting::{CraftingSession, RecipeBook};
-use crate::domain::entity::{EntityWorld, MobKind};
 use crate::domain::events::EventBus;
 use crate::domain::inventory::{FoodType, Inventory, ItemCategory, ItemId, ItemStack};
-use crate::domain::item_drop::DropWorld;
 use crate::domain::physics::Aabb;
 use crate::domain::player::Player;
 use crate::domain::ports::WorldAccess;
@@ -32,8 +30,7 @@ pub struct WorldSession {
     pub active_overlay: ActiveUiOverlay,
     /// Estado da quebra progressiva do bloco mirado (botão esquerdo mantido).
     pub block_breaker: BlockBreaker,
-    pub drop_world: DropWorld,
-    pub entity_world: EntityWorld,
+    pub pending_drops: Vec<(ItemId, u8, Vec3)>,
     pub game_events: EventBus,
     pub world_time: WorldTime,
     pub recipe_catalog: RecipeCatalog,
@@ -55,12 +52,12 @@ impl WorldSession {
         inventory.add_item(ItemId::Food(FoodType::Apple), 4);
         inventory.add_item(ItemId::Food(FoodType::CookedBeef), 4);
 
-        let drop_world = DropWorld::new();
-
+        let pending_drops = Vec::new();
+        /*let drop_world = DropWorld::new();
         let mut entity_world = EntityWorld::new(seed);
         entity_world.spawn(MobKind::Pig, pig_pos);
         entity_world.spawn(MobKind::Sheep, sheep_pos);
-        let _ = zombie_pos;
+        let _ = zombie_pos;*/
 
         let world_time = WorldTime::new();
         let game_events = EventBus::new();
@@ -72,8 +69,7 @@ impl WorldSession {
             crafting: CraftingSession::new(WorkstationKind::PlayerInventory2x2),
             active_overlay: ActiveUiOverlay::None,
             block_breaker: BlockBreaker::new(),
-            drop_world,
-            entity_world,
+            pending_drops,
             game_events,
             world_time,
             recipe_catalog,
@@ -96,7 +92,8 @@ impl WorldSession {
     /// Reinicia o jogador no ponto de spawn e limpa drops e eventos pendentes.
     pub fn respawn(&mut self) {
         self.player.respawn(self.spawn_pos, &mut self.inventory);
-        self.drop_world = DropWorld::new();
+        //self.drop_world = DropWorld::new();
+        self.pending_drops = Vec::new();
         self.game_events = EventBus::new();
         self.active_overlay = ActiveUiOverlay::None;
         self.crafting = CraftingSession::default();
@@ -221,8 +218,8 @@ impl WorldSession {
     fn give_or_drop_stack(&mut self, stack: ItemStack) {
         let rem = self.inventory.add_item(stack.item, stack.count);
         if rem > 0 {
-            self.drop_world
-                .spawn_drop(stack.item, rem, self.player.eye_position());
+            self.pending_drops
+                .push((stack.item, rem, self.player.eye_position()));
         }
     }
 
@@ -255,15 +252,15 @@ impl WorldSession {
         let center = block_pos.as_vec3() + Vec3::splat(0.5);
 
         if let Some(drop_block) = broken.drop_block() {
-            self.drop_world
-                .spawn_drop(ItemId::Block(drop_block), 1, center);
+            self.pending_drops
+                .push((ItemId::Block(drop_block), 1, center));
         }
 
         if broken == BlockId::Leaves
             && ((block_pos.x.wrapping_mul(31) ^ block_pos.z.wrapping_mul(17)) & 7 == 0)
         {
-            self.drop_world
-                .spawn_drop(ItemId::Food(FoodType::Apple), 1, center);
+            self.pending_drops
+                .push((ItemId::Food(FoodType::Apple), 1, center));
         }
     }
 
@@ -271,11 +268,19 @@ impl WorldSession {
     ///
     /// Blocos **não** são mais quebrados aqui: a quebra é progressiva e acontece em
     /// `update_block_breaking` enquanto o botão permanece pressionado.
-    pub fn handle_primary_action(&mut self, ray_target: Option<RayTarget>) {
+    pub fn handle_primary_action(
+        &mut self,
+        ecs: &mut crate::ecs::World,
+        ray_target: Option<RayTarget>,
+    ) {
         if let Some(RayTarget::Entity(ent_hit)) = ray_target {
             let weapon_damage = self.inventory.held_attack_damage();
-            self.entity_world
-                .damage_entity(ent_hit.entity_id, weapon_damage, self.player.position);
+            crate::systems::mobs::damage_mob_ecs(
+                ecs,
+                ent_hit.entity_index,
+                weapon_damage,
+                self.player.position,
+            );
         }
     }
 

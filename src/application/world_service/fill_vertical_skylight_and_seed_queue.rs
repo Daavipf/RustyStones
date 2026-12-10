@@ -18,7 +18,7 @@ impl<G: TerrainGenerator> WorldService<G> {
         let mut column_heights = [[0usize; CHUNK_WIDTH]; CHUNK_DEPTH];
 
         // 1. Passe vertical descendente direto no chunk
-        if let Some(chunk) = self.chunks.get_mut(&coord) {
+        if let Some(chunk) = self.chunks.get_mut(coord) {
             for lz in 0..CHUNK_DEPTH {
                 for lx in 0..CHUNK_WIDTH {
                     let mut current_light: u8 = 15;
@@ -91,7 +91,7 @@ impl<G: TerrainGenerator> WorldService<G> {
                     x: start_x.div_euclid(CHUNK_WIDTH as i32),
                     z: start_z.div_euclid(CHUNK_DEPTH as i32),
                 };
-                if !self.chunks.contains_key(&n_coord) {
+                if !self.chunks.contains(n_coord) {
                     continue;
                 }
 

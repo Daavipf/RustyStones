@@ -10,7 +10,7 @@ impl<G: TerrainGenerator> WorldAccess for WorldService<G> {
         }
         let (coord, lx, lz) = Self::split_world_coord(wx, wz);
         self.chunks
-            .get(&coord)
+            .get(coord)
             .map_or(BlockId::Air, |c| c.get(lx, wy as usize, lz))
     }
 
@@ -19,7 +19,7 @@ impl<G: TerrainGenerator> WorldAccess for WorldService<G> {
             return false;
         }
         let (coord, lx, lz) = Self::split_world_coord(wx, wz);
-        if let Some(chunk) = self.chunks.get_mut(&coord) {
+        if let Some(chunk) = self.chunks.get_mut(coord) {
             let old_block = chunk.get(lx, wy as usize, lz);
             if old_block == block {
                 return true;
@@ -42,7 +42,7 @@ impl<G: TerrainGenerator> WorldAccess for WorldService<G> {
         }
         let (coord, lx, lz) = Self::split_world_coord(wx, wz);
         self.chunks
-            .get(&coord)
+            .get(coord)
             .map_or(15, |c| c.get_sky_light(lx, wy as usize, lz))
     }
 

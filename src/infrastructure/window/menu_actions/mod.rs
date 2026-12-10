@@ -30,4 +30,5 @@ pub struct MenuActionContext<'a> {
     pub panoramic_time: &'a mut f32,
     pub last_cursor: &'a mut Option<(f64, f64)>,
     pub sync_cursor: fn(&mut glfw::PWindow, GameState, ActiveUiOverlay, &mut Option<(f64, f64)>),
+    pub ecs_world: &'a mut crate::ecs::World,
 }

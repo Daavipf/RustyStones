@@ -89,6 +89,13 @@ impl AppRuntime {
         ecs_world.insert_resource(InputState::default());
         ecs_world.insert_resource(GameState::MainMenu);
 
+        crate::ecs::commands::reset_ecs_world_entities(
+            &mut ecs_world,
+            launch_config.seed,
+            pig_pos,
+            sheep_pos,
+        );
+
         let ecs_schedule = Schedule::new();
 
         Self {

@@ -1,12 +1,11 @@
 use glam::Vec3;
 
-use crate::domain::entity::Entity;
+use crate::components::{Collider, Health, MobBrain, Transform};
 use crate::domain::physics::Aabb;
+use crate::ecs::World;
 
 use super::EntityHit;
 
-/// Método Slab (Interseção Raio vs AABB) otimizado.
-/// Retorna a distância paramétrica `t` da entrada do raio na caixa, se houver colisão dentro de `[0.0, max_dist]`.
 #[inline]
 pub fn intersect_ray_aabb_slab(origin: Vec3, dir: Vec3, aabb: Aabb, max_dist: f32) -> Option<f32> {
     let mut t_min = 0.0_f32;
@@ -15,7 +14,6 @@ pub fn intersect_ray_aabb_slab(origin: Vec3, dir: Vec3, aabb: Aabb, max_dist: f3
     for axis in 0..3 {
         let d = dir[axis];
         if d.abs() < 1e-7 {
-            // Raio paralelo aos planos deste eixo: se a origem estiver fora do slab, não há interseção
             if origin[axis] < aabb.min[axis] || origin[axis] > aabb.max[axis] {
                 return None;
             }
@@ -40,23 +38,31 @@ pub fn intersect_ray_aabb_slab(origin: Vec3, dir: Vec3, aabb: Aabb, max_dist: f3
     Some(t_min)
 }
 
-/// Testa interseção Raio-AABB contra todas as entidades ativas e retorna a mais próxima (`t_entity`).
-pub fn raycast_entity(
-    origin: Vec3,
-    dir: Vec3,
-    max_dist: f32,
-    entities: &[Entity],
-) -> Option<EntityHit> {
+/// Testa interseção Raio-AABB contra todos os mobs ativos no `ecs::World`.
+pub fn raycast_entity(origin: Vec3, dir: Vec3, max_dist: f32, ecs: &World) -> Option<EntityHit> {
+    let mobs = ecs.storage::<MobBrain>()?;
+    let transforms = ecs.storage::<Transform>()?;
+    let colliders = ecs.storage::<Collider>()?;
+    let healths = ecs.storage::<Health>()?;
+
     let mut closest: Option<EntityHit> = None;
 
-    for ent in entities {
-        if ent.health.is_dead() {
+    for (idx, _) in mobs.iter() {
+        let Some(health) = healths.get(idx) else {
+            continue;
+        };
+        if health.is_dead() {
             continue;
         }
-        if let Some(t) = intersect_ray_aabb_slab(origin, dir, ent.aabb(), max_dist) {
+        let (Some(transform), Some(col)) = (transforms.get(idx), colliders.get(idx)) else {
+            continue;
+        };
+
+        let aabb = Aabb::from_feet(transform.position, col.width, col.height);
+        if let Some(t) = intersect_ray_aabb_slab(origin, dir, aabb, max_dist) {
             if closest.map_or(true, |best| t < best.distance) {
                 closest = Some(EntityHit {
-                    entity_id: ent.id,
+                    entity_index: idx,
                     distance: t,
                 });
             }

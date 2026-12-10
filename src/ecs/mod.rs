@@ -1,10 +1,12 @@
 // src/ecs/mod.rs
 
+pub mod commands;
 pub mod entity;
 pub mod schedule;
 pub mod storage;
 pub mod world;
 
+pub use commands::{spawn_drop_entity, spawn_mob_entity, DespawnQueue, MobSpawnerState};
 pub use entity::{EntityAllocator, EntityId};
 pub use schedule::{Schedule, Stage, SystemFn};
 pub use storage::SparseSet;

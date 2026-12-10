@@ -72,4 +72,14 @@ impl EntityAllocator {
     pub fn is_empty(&self) -> bool {
         self.alive_count == 0
     }
+
+    #[inline]
+    pub fn entity_at_index(&self, index: u32) -> Option<EntityId> {
+        let idx = index as usize;
+        if idx < self.generations.len() && self.alive[idx] {
+            Some(EntityId::new(index, self.generations[idx]))
+        } else {
+            None
+        }
+    }
 }

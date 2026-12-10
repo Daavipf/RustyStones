@@ -14,6 +14,9 @@ use crate::infrastructure::texture_loader::TextureAtlas;
 use super::extruded_item::emit_extruded_instance;
 use super::{AtmosphereParams, GlRenderer};
 
+use crate::components::{DropComponent, Transform};
+use crate::ecs::World;
+
 const DEFAULT_GRASS_TINT: [f32; 3] = [0.56, 0.84, 0.34];
 const DEFAULT_FOLIAGE_TINT: [f32; 3] = [0.46, 0.74, 0.25];
 
@@ -219,13 +222,22 @@ pub fn build_drop_vertices(
     verts: &mut Vec<Vertex>,
     atlas: &TextureAtlas,
     food_meshes: &HashMap<FoodType, Vec<Vertex>>,
-    drops: &[DroppedItem],
+    ecs: &World,
     world: &impl WorldAccess,
 ) {
-    for drop in drops {
+    let (Some(drops), Some(transforms)) =
+        (ecs.storage::<DropComponent>(), ecs.storage::<Transform>())
+    else {
+        return;
+    };
+
+    for (idx, drop) in drops.iter() {
+        let Some(transform) = transforms.get(idx) else {
+            continue;
+        };
         let bob = (drop.age * 3.0 + drop.spin_angle).sin() * 0.06;
         let rot = Quat::from_rotation_y(drop.spin_angle);
-        let center = drop.position + Vec3::new(0.0, 0.18 + bob, 0.0);
+        let center = transform.position + Vec3::new(0.0, 0.18 + bob, 0.0);
         let sky_light = sample_normalized_sky_light(world, center);
 
         if let Some(block) = drop.item.as_block() {
@@ -305,14 +317,17 @@ impl GlRenderer {
         &mut self,
         gl: &glow::Context,
         mvp: Mat4,
-        drops: &[DroppedItem],
+        ecs: &World,
         world: &impl WorldAccess,
         atmosphere: AtmosphereParams,
     ) {
+        let Some(drops) = ecs.storage::<DropComponent>() else {
+            return;
+        };
         if drops.is_empty() {
             return;
         }
-        for drop in drops {
+        for (_, drop) in drops.iter() {
             if let Some(food) = drop.item.as_food() {
                 let _ = self.food_extruded_mesh(food);
             }
@@ -320,7 +335,7 @@ impl GlRenderer {
 
         let mut scratch = std::mem::take(&mut self.dynamic_3d_scratch);
         scratch.clear();
-        build_drop_vertices(&mut scratch, &self.atlas, &self.food_meshes, drops, world);
+        build_drop_vertices(&mut scratch, &self.atlas, &self.food_meshes, ecs, world);
         flush_dynamic_3d_batch(gl, self, mvp, atmosphere, &scratch);
         self.dynamic_3d_scratch = scratch;
     }

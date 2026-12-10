@@ -18,7 +18,7 @@ impl<G: TerrainGenerator> WorldService<G> {
             return false;
         }
         let (coord, lx, lz) = Self::split_world_coord(wx, wz);
-        if let Some(chunk) = self.chunks.get_mut(&coord) {
+        if let Some(chunk) = self.chunks.get_mut(coord) {
             if chunk.get_sky_light(lx, wy as usize, lz) != level {
                 chunk.set_sky_light(lx, wy as usize, lz, level);
                 Self::push_unique_coord(touched_chunks, coord);

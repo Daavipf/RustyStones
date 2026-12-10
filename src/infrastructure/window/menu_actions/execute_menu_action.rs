@@ -12,6 +12,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
                     ctx.renderer,
                     ctx.world,
                     ctx.session,
+                    ctx.ecs_world,
                     ctx.launch_config.seed,
                 );
             }
@@ -28,6 +29,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
                         ctx.renderer,
                         ctx.world,
                         ctx.session,
+                        ctx.ecs_world,
                         ctx.launch_config.seed,
                     );
                 }
@@ -78,6 +80,7 @@ pub fn execute_menu_action(action: MenuAction, ctx: &mut MenuActionContext<'_>) 
                         ctx.renderer,
                         ctx.world,
                         ctx.session,
+                        ctx.ecs_world,
                         ctx.launch_config.seed,
                     );
                 }

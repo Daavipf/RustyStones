@@ -35,12 +35,12 @@ impl AppRuntime {
             &mut self.session.inventory,
             &mut self.session.game_events,
         );
-        self.session.entity_world.update(
+        crate::systems::mobs::step_mobs_ecs(
+            &mut self.ecs_world,
             dt,
             &mut self.session.player,
             &self.world,
             &self.session.world_time,
-            &mut self.session.drop_world,
             &mut self.session.game_events,
         );
 
@@ -74,9 +74,14 @@ impl AppRuntime {
         }
 
         let player_center = self.session.player.position + Vec3::new(0.0, 0.9, 0.0);
-        self.session
-            .drop_world
-            .update(dt, player_center, &mut self.session.inventory, &self.world);
+        crate::systems::mobs::step_mobs_ecs(
+            &mut self.ecs_world,
+            dt,
+            &mut self.session.player,
+            &self.world,
+            &self.session.world_time,
+            &mut self.session.game_events,
+        );
 
         let (block_hit, ray_target) = if !self.session.is_ui_open() {
             raycast_target(
@@ -85,7 +90,7 @@ impl AppRuntime {
                 6.0,
                 3.8,
                 &self.world,
-                &self.session.entity_world.entities,
+                &self.ecs_world,
             )
         } else {
             (None, None)
@@ -93,7 +98,8 @@ impl AppRuntime {
 
         if input.primary_action {
             self.session.player.trigger_arm_swing();
-            self.session.handle_primary_action(ray_target);
+            self.session
+                .handle_primary_action(&mut self.ecs_world, ray_target);
         } else if input.secondary_action {
             match self
                 .session
@@ -116,6 +122,7 @@ impl AppRuntime {
 
         // Quebra progressiva: o clique inicial (`primary_action`) também conta como "segurando"
         // para que blocos de dureza 0 quebrem mesmo num toque mais curto que um frame.
+        // Quebra progressiva
         let mining = self.session.update_block_breaking(
             &mut self.world,
             dt,
@@ -125,6 +132,28 @@ impl AppRuntime {
         if mining && self.session.player.arm_swing_timer <= 0.0 {
             self.session.player.trigger_arm_swing();
         }
+
+        // Drena todos os drops gerados neste frame (quebra de blocos, fechamento de UI, etc.)
+        for (item, count, pos) in self.session.pending_drops.drain(..) {
+            let counter = if let Some(spawner) =
+                self.ecs_world.resource_mut::<crate::ecs::MobSpawnerState>()
+            {
+                spawner.drop_counter = spawner.drop_counter.wrapping_add(1);
+                spawner.drop_counter
+            } else {
+                1
+            };
+            crate::ecs::spawn_drop_entity(&mut self.ecs_world, item, count, pos, counter);
+        }
+
+        let player_center = self.session.player.position + Vec3::new(0.0, 0.9, 0.0);
+        crate::systems::drops::step_drops_ecs(
+            &mut self.ecs_world,
+            dt,
+            player_center,
+            &mut self.session.inventory,
+            &self.world,
+        );
 
         if self.debug_overlay_open {
             self.debug_info = self.build_debug_overlay_info(block_hit);

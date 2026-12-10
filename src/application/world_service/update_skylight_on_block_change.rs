@@ -33,7 +33,7 @@ impl<G: TerrainGenerator> WorldService<G> {
                     continue;
                 }
                 let (n_coord, _, _) = Self::split_world_coord(next.x, next.z);
-                if !self.chunks.contains_key(&n_coord) {
+                if !self.chunks.contains(n_coord) {
                     continue;
                 }
 

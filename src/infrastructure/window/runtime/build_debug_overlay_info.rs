@@ -83,13 +83,18 @@ impl AppRuntime {
             ),
         ];
 
+        let mob_count = self
+            .ecs_world
+            .storage::<crate::components::MobBrain>()
+            .map_or(0, |s| s.len());
+        let drop_count = self
+            .ecs_world
+            .storage::<crate::components::DropComponent>()
+            .map_or(0, |s| s.len());
+
         let mut right_lines = vec![
             format!("Seed: {}", self.launch_config.seed),
-            format!(
-                "Entidades: {} | Drops: {}",
-                self.session.entity_world.entities.len(),
-                self.session.drop_world.drops.len()
-            ),
+            format!("Entidades: {} | Drops: {}", mob_count, drop_count),
             format!(
                 "Vida: {:.1}/20 | Fome: {:.1}/20",
                 self.session.player.health.current, self.session.player.hunger

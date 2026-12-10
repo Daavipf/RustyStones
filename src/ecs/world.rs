@@ -44,6 +44,11 @@ impl World {
         self.entities.len()
     }
 
+    #[inline]
+    pub fn entity_at_index(&self, index: u32) -> Option<EntityId> {
+        self.entities.entity_at_index(index)
+    }
+
     // --- Componentes ---
 
     pub fn insert<T: Send + Sync + 'static>(&mut self, entity: EntityId, component: T) -> bool {

@@ -16,7 +16,7 @@ impl<G: TerrainGenerator> WorldService<G> {
                     x: center.x + dx,
                     z: center.z + dz,
                 };
-                if !self.chunks.contains_key(&coord) {
+                if !self.chunks.contains(coord) {
                     let mut chunk = Chunk::new(coord);
                     self.generator.generate(&mut chunk);
                     self.chunks.insert(coord, chunk);
@@ -31,7 +31,7 @@ impl<G: TerrainGenerator> WorldService<G> {
         }
         self.propagate_sky_light_bfs(batch_queue, false);
 
-        for chunk in self.chunks.values_mut() {
+        for (_, chunk) in self.chunks.iter_mut() {
             chunk.dirty = true;
         }
     }

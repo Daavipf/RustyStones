@@ -1,5 +1,6 @@
 use super::sample_corner_lighting::sample_corner_lighting;
 use super::{ChunkMesh, FaceDef, Vertex, FACES};
+use crate::application::world_service::neighborhood::ChunkNeighborhood;
 use crate::domain::block::{BlockDefinition, BlockId, BlockRenderLayer};
 use crate::domain::chunk::{Chunk, CHUNK_DEPTH, CHUNK_HEIGHT, CHUNK_WIDTH};
 use crate::domain::ports::WorldAccess;
@@ -8,7 +9,6 @@ use crate::domain::texture_atlas::{BlockFace, TextureUvProvider, UvRect};
 const NEUTRAL_TINT: [f32; 3] = [1.0, 1.0, 1.0];
 const LOCAL_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
-/// Hash espacial determinístico (0..4) baseado nas coordenadas mundiais do bloco.
 #[inline]
 fn position_rotation_steps(wx: i32, wy: i32, wz: i32) -> usize {
     let mut h =
@@ -31,7 +31,6 @@ fn should_render_face(neighbor: &BlockDefinition) -> bool {
     }
 }
 
-/// Amostra média 3x3 dos biomas vizinhos (Biome Blend estilo Minecraft).
 #[inline]
 fn sample_blended_biome_tints(world: &impl WorldAccess, wx: i32, wz: i32) -> ([f32; 3], [f32; 3]) {
     let mut g_acc = [0.0_f32; 3];
@@ -133,6 +132,7 @@ fn emit_face_quad(
 
 pub fn build_chunk_mesh(
     chunk: &Chunk,
+    hood: &ChunkNeighborhood<'_>,
     world: &impl WorldAccess,
     uv_provider: &impl TextureUvProvider,
 ) -> ChunkMesh {
@@ -142,7 +142,6 @@ pub fn build_chunk_mesh(
     let base_wx = chunk.coord.x * CHUNK_WIDTH as i32;
     let base_wz = chunk.coord.z * CHUNK_DEPTH as i32;
 
-    // Pré-calcula o Biome Blend 16x16 uma única vez por chunk
     let mut grass_tints = [[NEUTRAL_TINT; CHUNK_WIDTH]; CHUNK_DEPTH];
     let mut foliage_tints = [[NEUTRAL_TINT; CHUNK_WIDTH]; CHUNK_DEPTH];
     for lz in 0..CHUNK_DEPTH {
@@ -155,6 +154,9 @@ pub fn build_chunk_mesh(
     }
 
     for y in 0..CHUNK_HEIGHT {
+        if chunk.is_layer_empty(y) {
+            continue;
+        }
         for z in 0..CHUNK_DEPTH {
             for x in 0..CHUNK_WIDTH {
                 let block = chunk.get(x, y, z);
@@ -171,10 +173,10 @@ pub fn build_chunk_mesh(
                 let foliage_tint = foliage_tints[z][x];
 
                 for face_def in &FACES {
-                    let nx = wx + face_def.normal[0];
+                    let nlx = x as i32 + face_def.normal[0];
                     let ny = wy + face_def.normal[1];
-                    let nz = wz + face_def.normal[2];
-                    let neighbor_def = world.get_block(nx, ny, nz).def();
+                    let nlz = z as i32 + face_def.normal[2];
+                    let neighbor_def = hood.get_block_local(nlx, ny, nlz).def();
 
                     if should_render_face(neighbor_def) {
                         let mut corner_ao = [1.0_f32; 4];
@@ -182,10 +184,10 @@ pub fn build_chunk_mesh(
 
                         for i in 0..4 {
                             let (ao, sky_light) = sample_corner_lighting(
-                                world,
-                                nx,
+                                hood,
+                                nlx,
                                 ny,
-                                nz,
+                                nlz,
                                 face_def.normal,
                                 face_def.corners[i],
                             );
@@ -217,7 +219,6 @@ pub fn build_chunk_mesh(
                             base_tint,
                         );
 
-                        // Camada coplanar de overlay colorido por bioma (ex.: borda da grama nas laterais)
                         if let Some(overlay_uv) =
                             uv_provider.get_face_overlay_uv(block, face_def.face)
                         {

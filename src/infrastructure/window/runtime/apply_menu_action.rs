@@ -11,6 +11,7 @@ impl AppRuntime {
             renderer: &mut self.renderer,
             world: &mut self.world,
             session: &mut self.session,
+            ecs_world: &mut self.ecs_world,
             game_state: &mut self.game_state,
             launch_config: &mut self.launch_config,
             seed_field_state: &mut self.seed_field_state,

@@ -17,7 +17,7 @@ impl<G: TerrainGenerator> WorldService<G> {
 
         for (ox, oz, should_mark) in offsets {
             if should_mark {
-                if let Some(neighbor) = self.chunks.get_mut(&ChunkCoord {
+                if let Some(neighbor) = self.chunks.get_mut(ChunkCoord {
                     x: coord.x + ox,
                     z: coord.z + oz,
                 }) {

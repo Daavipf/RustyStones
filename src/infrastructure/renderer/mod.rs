@@ -309,8 +309,7 @@ impl GlRenderer {
         selected_block: Option<IVec3>,
         breaking: Option<(IVec3, f32)>,
         viewport_size: (f32, f32),
-        drops: &[DroppedItem],
-        entities: &[Entity],
+        ecs: &crate::ecs::World,
         player: &Player,
         held_stack: Option<ItemStack>,
         world: &impl WorldAccess,
@@ -326,14 +325,15 @@ impl GlRenderer {
         self.draw_chunks(gl, camera.mvp, atmosphere);
 
         if ui.game_state != GameState::MainMenu {
-            self.render_drops(gl, camera.mvp, drops, world, atmosphere);
-            self.render_entities(gl, camera.mvp, entities, world, atmosphere);
+            self.render_drops(gl, camera.mvp, ecs, world, atmosphere);
+            self.render_entities(gl, camera.mvp, ecs, world, atmosphere);
             if player.camera_mode == CameraMode::ThirdPerson {
                 self.render_player_third_person(
                     gl, camera.mvp, player, held_stack, world, atmosphere,
                 );
             }
         }
+        // ... restante inalterado ...
 
         if ui.game_state.should_render_gameplay_hud() {
             if let Some(pos) = selected_block {

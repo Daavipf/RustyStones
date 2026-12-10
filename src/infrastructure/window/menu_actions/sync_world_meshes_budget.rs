@@ -18,7 +18,8 @@ pub unsafe fn sync_world_meshes_budget(
 
     for coord in world.take_dirty_chunks_budget(max_dirty_chunks) {
         if let Some(chunk) = world.get_chunk(coord) {
-            let mesh = build_chunk_mesh(chunk, world, &renderer.atlas);
+            let hood = world.neighborhood(coord);
+            let mesh = build_chunk_mesh(chunk, &hood, world, &renderer.atlas);
             renderer.upload_chunk_mesh(gl, coord, &mesh);
         }
     }
