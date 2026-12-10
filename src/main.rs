@@ -12,6 +12,7 @@ use platform::{InputState, PlatformWindow, Time};
 use systems::{
     chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
     input::{poll_input_system, swap_buffers_system},
+    interaction::{block_interaction_system, init_overlay_system, BlockInteraction},
     player::{
         player_movement_system, player_physics_system, spawn_player_system,
         update_player_camera_system,
@@ -29,9 +30,11 @@ fn main() {
     world.insert_resource(InputState::new(1280, 720));
     world.insert_resource(Time::new(now));
     world.insert_resource(VoxelWorld::new());
+    world.insert_resource(BlockInteraction::default());
 
     let mut schedule = Schedule::new();
     schedule.add_system(Stage::Startup, init_renderer_system);
+    schedule.add_system(Stage::Startup, init_overlay_system);
     schedule.add_system(Stage::Startup, init_chunks_system);
     schedule.add_system(Stage::Startup, spawn_player_system);
 
@@ -40,6 +43,7 @@ fn main() {
     schedule.add_system(Stage::Update, player_movement_system);
     schedule.add_system(Stage::Update, player_physics_system);
     schedule.add_system(Stage::Update, update_player_camera_system);
+    schedule.add_system(Stage::Update, block_interaction_system);
     schedule.add_system(Stage::Update, rebuild_dirty_chunks_system);
 
     schedule.add_system(Stage::Render, render_world_system);

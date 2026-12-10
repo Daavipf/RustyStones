@@ -101,18 +101,18 @@ pub fn build_chunk_mesh(chunk: &Chunk, world: &VoxelWorld) -> ChunkMesh {
                     let ny = y as i32 + face.normal[1];
                     let nz = z as i32 + face.normal[2];
 
-                    let neighbor_solid = if ny < 0 || ny >= CHUNK_HEIGHT as i32 {
-                        false
+                    let neighbor = if ny < 0 || ny >= CHUNK_HEIGHT as i32 {
+                        BlockId::Air
                     } else if nx >= 0 && nx < CHUNK_SIZE as i32 && nz >= 0 && nz < CHUNK_SIZE as i32
                     {
-                        chunk.get(nx as usize, ny as usize, nz as usize).is_solid()
+                        chunk.get(nx as usize, ny as usize, nz as usize)
                     } else {
                         let wx = chunk.coord.x * CHUNK_SIZE as i32 + nx;
                         let wz = chunk.coord.z * CHUNK_SIZE as i32 + nz;
-                        world.get_block(wx, ny, wz).is_solid()
+                        world.get_block(wx, ny, wz)
                     };
 
-                    if neighbor_solid {
+                    if neighbor.is_opaque() || (neighbor == block && block.def().transparent) {
                         continue;
                     }
 

@@ -1,5 +1,6 @@
 use glfw::{
-    Action, Context, CursorMode, Glfw, GlfwReceiver, Key, PWindow, WindowEvent, WindowHint,
+    Action, Context, CursorMode, Glfw, GlfwReceiver, Key, MouseButton, PWindow, WindowEvent,
+    WindowHint,
 };
 use std::collections::HashSet;
 
@@ -22,6 +23,7 @@ impl PlatformWindow {
 
         window.make_current();
         window.set_key_polling(true);
+        window.set_mouse_button_polling(true);
         window.set_cursor_pos_polling(true);
         window.set_framebuffer_size_polling(true);
         window.set_cursor_mode(CursorMode::Disabled);
@@ -48,6 +50,8 @@ impl PlatformWindow {
 pub struct InputState {
     pub keys_down: HashSet<Key>,
     pub keys_just_pressed: HashSet<Key>,
+    pub mouse_buttons_down: HashSet<MouseButton>,
+    pub mouse_buttons_just_pressed: HashSet<MouseButton>,
     pub mouse_delta: (f32, f32),
     pub last_cursor: Option<(f64, f64)>,
     pub framebuffer_size: (i32, i32),
@@ -70,6 +74,14 @@ impl InputState {
         self.keys_just_pressed.contains(&key)
     }
 
+    pub fn is_mouse_down(&self, button: MouseButton) -> bool {
+        self.mouse_buttons_down.contains(&button)
+    }
+
+    pub fn is_mouse_just_pressed(&self, button: MouseButton) -> bool {
+        self.mouse_buttons_just_pressed.contains(&button)
+    }
+
     pub fn process_event(&mut self, event: WindowEvent, window: &mut PWindow) {
         match event {
             WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
@@ -83,6 +95,14 @@ impl InputState {
             }
             WindowEvent::Key(key, _, Action::Release, _) => {
                 self.keys_down.remove(&key);
+            }
+            WindowEvent::MouseButton(btn, Action::Press, _) => {
+                if self.mouse_buttons_down.insert(btn) {
+                    self.mouse_buttons_just_pressed.insert(btn);
+                }
+            }
+            WindowEvent::MouseButton(btn, Action::Release, _) => {
+                self.mouse_buttons_down.remove(&btn);
             }
             WindowEvent::CursorPos(x, y) => {
                 if let Some((lx, ly)) = self.last_cursor {

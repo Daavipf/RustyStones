@@ -29,4 +29,47 @@ impl VoxelWorld {
             .get(&ChunkCoord { x: cx, z: cz })
             .map_or(BlockId::Air, |c| c.get(lx, wy as usize, lz))
     }
+
+    pub fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockId) -> bool {
+        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+            return false;
+        }
+        let cx = wx.div_euclid(CHUNK_SIZE as i32);
+        let cz = wz.div_euclid(CHUNK_SIZE as i32);
+        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+
+        let coord = ChunkCoord { x: cx, z: cz };
+        let Some(chunk) = self.chunk_data.get_mut(&coord) else {
+            return false;
+        };
+
+        if chunk.get(lx, wy as usize, lz) == block {
+            return false;
+        }
+
+        chunk.set(lx, wy as usize, lz, block);
+        chunk.dirty = true;
+
+        if lx == 0 {
+            self.mark_dirty(ChunkCoord { x: cx - 1, z: cz });
+        } else if lx == CHUNK_SIZE - 1 {
+            self.mark_dirty(ChunkCoord { x: cx + 1, z: cz });
+        }
+
+        if lz == 0 {
+            self.mark_dirty(ChunkCoord { x: cx, z: cz - 1 });
+        } else if lz == CHUNK_SIZE - 1 {
+            self.mark_dirty(ChunkCoord { x: cx, z: cz + 1 });
+        }
+
+        true
+    }
+
+    #[inline]
+    fn mark_dirty(&mut self, coord: ChunkCoord) {
+        if let Some(chunk) = self.chunk_data.get_mut(&coord) {
+            chunk.dirty = true;
+        }
+    }
 }

@@ -2,7 +2,8 @@ use crate::components::{CameraPerspective, Collider, PlayerCamera, Transform};
 use crate::ecs::World;
 use crate::math::{Mat4, Vec3};
 use crate::platform::InputState;
-use crate::render::{ChunkMesh, PlayerMesh, ShaderProgram};
+use crate::render::{ChunkMesh, OverlayRenderer, PlayerMesh, ShaderProgram};
+use crate::systems::interaction::BlockInteraction;
 
 const VERT_SHADER: &str = r#"
 #version 330 core
@@ -91,4 +92,11 @@ pub fn render_world_system(world: &mut World) {
             }
         }
     }
+
+    let overlay = world.resource::<OverlayRenderer>();
+    let interaction = world.resource::<BlockInteraction>();
+    if let Some(hit) = interaction.target {
+        overlay.draw_block_selection(&view_proj.0, hit.block_pos, interaction.break_progress);
+    }
+    overlay.draw_crosshair(aspect);
 }
