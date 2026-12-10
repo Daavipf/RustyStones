@@ -1,9 +1,9 @@
 // src/systems/mobs.rs
 use glam::{IVec3, Vec3};
 
+use crate::components::mobs::{MobKind, MobState};
 use crate::components::{Collider, Health, MobBrain, NavPath, Transform, Velocity, WalkAnimation};
 use crate::domain::block::BlockId;
-use crate::domain::entity::{MobKind, MobState};
 use crate::domain::events::EventBus;
 use crate::domain::health::DamageSource;
 use crate::domain::inventory::{FoodType, ItemId};

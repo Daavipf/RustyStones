@@ -6,7 +6,6 @@ use glow::HasContext;
 use crate::application::mesher::Vertex;
 use crate::domain::block::BlockId;
 use crate::domain::inventory::FoodType;
-use crate::domain::item_drop::DroppedItem;
 use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::{BlockFace, BoxUvRects, TextureUvProvider, UvRect};
 use crate::infrastructure::texture_loader::TextureAtlas;

@@ -1,7 +1,7 @@
 use glam::{Mat4, Quat, Vec3};
 
 use crate::application::mesher::Vertex;
-use crate::domain::entity::{Entity, MobKind};
+use crate::components::mobs::MobKind;
 use crate::domain::ports::WorldAccess;
 use crate::domain::texture_atlas::{compute_minecraft_box_uvs, EntityTextureProvider};
 use crate::infrastructure::texture_loader::{EntitySkinKey, EntityTextureAtlas};

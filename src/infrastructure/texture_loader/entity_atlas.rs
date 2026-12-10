@@ -6,7 +6,7 @@ use image::RgbaImage;
 
 use super::entity_fallbacks::generate_entity_fallback_skin;
 use super::upload_rgba_texture_nearest;
-use crate::domain::entity::MobKind;
+use crate::components::mobs::MobKind;
 use crate::domain::texture_atlas::EntityTextureProvider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

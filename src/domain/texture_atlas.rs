@@ -1,5 +1,6 @@
+use crate::components::mobs::MobKind;
+
 use super::block::BlockId;
-use super::entity::MobKind;
 use super::inventory::ItemId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

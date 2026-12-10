@@ -2,11 +2,12 @@
 use glam::Vec3;
 
 use super::{EntityId, World};
+use crate::components::mobs::MobKind;
 use crate::components::{
     Collider, DropComponent, Health, HostileTag, MobBrain, NavPath, Transform, Velocity,
     WalkAnimation, DROP_SIZE,
 };
-use crate::domain::entity::MobKind;
+
 use crate::domain::inventory::ItemId;
 
 /// Recurso para agendar despawns seguros ao final de um estágio.
