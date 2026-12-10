@@ -1,10 +1,47 @@
-mod application;
-pub mod components;
-mod domain;
-pub mod ecs;
-mod infrastructure;
-pub mod systems;
+mod ecs;
+mod math;
+mod platform;
+mod render;
+mod systems;
+mod voxel;
+
+use ecs::{Schedule, Stage, World};
+use glfw::Context;
+use platform::{InputState, PlatformWindow, Time};
+use systems::{
+    camera::{spawn_camera_system, update_camera_system},
+    chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
+    input::{poll_input_system, swap_buffers_system},
+    render::{init_renderer_system, render_world_system},
+};
+use voxel::VoxelWorld;
 
 fn main() {
-    infrastructure::window::run();
+    let platform = PlatformWindow::new(1280, 720, "Rusty Stones");
+    let now = platform.glfw.get_time();
+
+    let mut world = World::new();
+    world.insert_resource(platform);
+    world.insert_resource(InputState::new(1280, 720));
+    world.insert_resource(Time::new(now));
+    world.insert_resource(VoxelWorld::new());
+
+    let mut schedule = Schedule::new();
+    schedule.add_system(Stage::Startup, init_renderer_system);
+    schedule.add_system(Stage::Startup, spawn_camera_system);
+    schedule.add_system(Stage::Startup, init_chunks_system);
+
+    schedule.add_system(Stage::Input, poll_input_system);
+    schedule.add_system(Stage::Update, update_camera_system);
+    schedule.add_system(Stage::Update, rebuild_dirty_chunks_system);
+    schedule.add_system(Stage::Render, render_world_system);
+    schedule.add_system(Stage::Render, swap_buffers_system);
+
+    schedule.run_stage(Stage::Startup, &mut world);
+
+    while !world.resource::<PlatformWindow>().window.should_close() {
+        schedule.run_stage(Stage::Input, &mut world);
+        schedule.run_stage(Stage::Update, &mut world);
+        schedule.run_stage(Stage::Render, &mut world);
+    }
 }
