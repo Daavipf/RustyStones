@@ -86,6 +86,10 @@ pub struct TerrainConfig {
     pub density_y_scale: f32,
     /// Amplitude do ruído 3D para saliências (overhangs) e arcos naturais.
     pub overhang_strength: f32,
+    /// Meia-largura do canal de rio no espaço `|peaks_valleys_signed|` (`[0.01, 0.25]`).
+    pub river_half_width: f32,
+    /// Profundidade máxima escavada abaixo de `sea_level` no centro do leito do rio.
+    pub river_depth: f32,
     /// Curva de continentalidade `[-1.0, 1.0]` -> deslocamento de altura base (em blocos).
     pub continental_spline: [SplinePoint; 6],
     /// Curva de erosão `[-1.0, 1.0]` -> multiplicador de amplitude de relevo.
@@ -206,6 +210,8 @@ impl Default for WorldGenConfig {
                 },
                 density_y_scale: 0.14,
                 overhang_strength: 0.85,
+                river_half_width: 0.065,
+                river_depth: 3.5,
                 // Calibrado para CHUNK_HEIGHT = 64 (oceano/rios em ~12-17, planícies em ~21-28, montanhas em ~36-46)
                 continental_spline: [
                     SplinePoint::new(-1.00, -10.0),

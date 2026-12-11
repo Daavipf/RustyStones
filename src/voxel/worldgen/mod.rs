@@ -1,7 +1,13 @@
+pub mod biome;
 pub mod config;
 pub mod noise;
 pub mod pipeline;
+pub mod terrain;
 
+pub use biome::{
+    blend_climate_point, sample_blended_biome, BiomeDescriptor, BiomeId, BlendedBiome, BIOME_COUNT,
+    BIOME_TABLE,
+};
 pub use config::{
     eval_spline, AquiferConfig, CavesConfig, ClimateConfig, DomainWarpConfig, NoiseLayerConfig,
     SkyIslandsConfig, SplinePoint, TerrainConfig, WorldGenConfig,
@@ -12,6 +18,7 @@ pub use pipeline::{
     stage_surface_rules, ChunkSnapshot, NeighborWindow3x3, StageResult, StageTask,
     WorldGenPipeline, DENSITY_CELL_X, DENSITY_CELL_Y, DENSITY_CELL_Z, DENSITY_GRID_LEN,
 };
+pub use terrain::{evaluate_base_density, sample_terrain_column, ColumnSample};
 
 /// Contexto imutável de geração procedural, contendo a seed global e os parâmetros calibrados.
 /// Pode ser compartilhado livremente entre threads de geração sem contenção de locks.

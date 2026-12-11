@@ -6,8 +6,9 @@ use std::thread::{self, JoinHandle};
 use crate::voxel::block::BlockId;
 use crate::voxel::chunk::{Chunk, ChunkCoord, ChunkStage, CHUNK_HEIGHT, CHUNK_SIZE, CHUNK_VOLUME};
 use crate::voxel::lighting::MAX_SKYLIGHT;
-use crate::voxel::worldgen::noise::{fbm_2d, fbm_3d, ridged_2d, warp_2d};
-use crate::voxel::worldgen::{eval_spline, WorldGenContext};
+use crate::voxel::worldgen::noise::{fbm_2d, fbm_3d};
+use crate::voxel::worldgen::terrain::{evaluate_base_density, sample_terrain_column, ColumnSample};
+use crate::voxel::worldgen::WorldGenContext;
 
 /// Dimensões da grade subamostrada de densidade 3D (células de 4x8x4 voxels).
 pub const DENSITY_CELL_X: usize = 4;
@@ -314,56 +315,14 @@ pub fn stage_base_terrain(
     let wz0 = coord.z * CHUNK_SIZE as i32;
 
     // 1. Pré-computa parâmetros 2D por coluna de vértice da grade (5x5 = 25 colunas)
-    let mut col_target_y = [[t_cfg.base_height; DENSITY_GRID_Z]; DENSITY_GRID_X];
-    let mut col_amp = [[1.0f32; DENSITY_GRID_Z]; DENSITY_GRID_X];
+    let placeholder_col = sample_terrain_column(ctx, wx0 as f32, wz0 as f32);
+    let mut cols = [[placeholder_col; DENSITY_GRID_Z]; DENSITY_GRID_X];
 
     for gx in 0..DENSITY_GRID_X {
         let wx = (wx0 + (gx * DENSITY_CELL_X) as i32) as f32;
         for gz in 0..DENSITY_GRID_Z {
             let wz = (wz0 + (gz * DENSITY_CELL_Z) as i32) as f32;
-            let (warped_x, warped_z) = warp_2d(
-                ctx.terrain_seed,
-                wx,
-                wz,
-                t_cfg.warp.frequency,
-                t_cfg.warp.amplitude,
-                t_cfg.warp.octaves,
-            );
-
-            let cont = fbm_2d(
-                ctx.terrain_seed,
-                warped_x,
-                warped_z,
-                t_cfg.continentalness.frequency,
-                t_cfg.continentalness.octaves,
-                t_cfg.continentalness.lacunarity,
-                t_cfg.continentalness.gain,
-            );
-            let eros = fbm_2d(
-                ctx.terrain_seed ^ 0x55aa_55aa_55aa_55aa,
-                warped_x,
-                warped_z,
-                t_cfg.erosion.frequency,
-                t_cfg.erosion.octaves,
-                t_cfg.erosion.lacunarity,
-                t_cfg.erosion.gain,
-            );
-            let pv = ridged_2d(
-                ctx.terrain_seed ^ 0xa5a5_5a5a_f0f0_0f0f,
-                warped_x,
-                warped_z,
-                t_cfg.peaks_valleys.frequency,
-                t_cfg.peaks_valleys.octaves,
-                t_cfg.peaks_valleys.lacunarity,
-                t_cfg.peaks_valleys.gain,
-            );
-
-            let cont_offset = eval_spline(&t_cfg.continental_spline, cont);
-            let eros_mult = eval_spline(&t_cfg.erosion_spline, eros);
-            let pv_offset = eval_spline(&t_cfg.pv_spline, pv);
-
-            col_target_y[gx][gz] = t_cfg.base_height + cont_offset + pv_offset * eros_mult;
-            col_amp[gx][gz] = eros_mult;
+            cols[gx][gz] = sample_terrain_column(ctx, wx, wz);
         }
     }
 
@@ -376,18 +335,7 @@ pub fn stage_base_terrain(
             for gx in 0..DENSITY_GRID_X {
                 let wx = (wx0 + (gx * DENSITY_CELL_X) as i32) as f32;
 
-                let base_density = (col_target_y[gx][gz] - wy) * t_cfg.density_y_scale;
-                let detail = fbm_3d(
-                    ctx.terrain_seed,
-                    wx,
-                    wy,
-                    wz,
-                    t_cfg.detail_3d.frequency,
-                    t_cfg.detail_3d.octaves,
-                    t_cfg.detail_3d.lacunarity,
-                    t_cfg.detail_3d.gain,
-                );
-                let mut d = base_density + detail * t_cfg.overhang_strength * col_amp[gx][gz];
+                let mut d = evaluate_base_density(ctx, &cols[gx][gz], wx, wy, wz);
 
                 // Contribuição opcional de ilhas flutuantes na banda superior
                 if cfg.sky_islands.enabled
