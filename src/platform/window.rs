@@ -27,7 +27,8 @@ impl PlatformWindow {
         window.set_cursor_pos_polling(true);
         window.set_scroll_polling(true);
         window.set_framebuffer_size_polling(true);
-        window.set_cursor_mode(CursorMode::Disabled);
+        window.set_char_polling(true);
+        window.set_cursor_mode(CursorMode::Normal);
         glfw.set_swap_interval(glfw::SwapInterval::None);
 
         gl::load_with(|s| window.get_proc_address(s) as *const _);
@@ -53,6 +54,7 @@ pub struct InputState {
     pub keys_just_pressed: HashSet<Key>,
     pub mouse_buttons_down: HashSet<MouseButton>,
     pub mouse_buttons_just_pressed: HashSet<MouseButton>,
+    pub typed_chars: Vec<char>,
     pub mouse_delta: (f32, f32),
     pub scroll_delta: (f32, f32),
     pub cursor_pos: (f32, f32),
@@ -86,18 +88,8 @@ impl InputState {
         self.mouse_buttons_just_pressed.contains(&button)
     }
 
-    pub fn process_event(&mut self, event: WindowEvent, window: &mut PWindow) {
+    pub fn process_event(&mut self, event: WindowEvent, _window: &mut PWindow) {
         match event {
-            WindowEvent::Key(Key::Escape, _, Action::Press, _) => {
-                if self.keys_down.insert(Key::Escape) {
-                    self.keys_just_pressed.insert(Key::Escape);
-                }
-                // Só fecha a janela se o cursor estiver capturado (nenhuma UI modal aberta)
-                if window.get_cursor_mode() == CursorMode::Disabled {
-                    self.should_close = true;
-                    window.set_should_close(true);
-                }
-            }
             WindowEvent::Key(key, _, Action::Press, _) => {
                 if self.keys_down.insert(key) {
                     self.keys_just_pressed.insert(key);
@@ -105,6 +97,9 @@ impl InputState {
             }
             WindowEvent::Key(key, _, Action::Release, _) => {
                 self.keys_down.remove(&key);
+            }
+            WindowEvent::Char(ch) => {
+                self.typed_chars.push(ch);
             }
             WindowEvent::MouseButton(btn, Action::Press, _) => {
                 if self.mouse_buttons_down.insert(btn) {

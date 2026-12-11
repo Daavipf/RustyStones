@@ -1,18 +1,23 @@
-use glfw::{CursorMode, Key, MouseButton};
+use glfw::{Key, MouseButton};
 
 use crate::components::{Player, Transform};
 use crate::ecs::World;
 use crate::items::{CraftingMode, ItemStack, PlayerInventory, RecipeCatalog, HOTBAR_SIZE};
 use crate::math::Vec3;
-use crate::platform::{InputState, PlatformWindow};
+use crate::platform::InputState;
 use crate::render::{compute_ui_layout, UiRenderer, UiSlotTarget};
 use crate::systems::drops::spawn_drop_entity;
+use crate::systems::game_state::GameState;
 
 pub fn init_ui_renderer_system(world: &mut World) {
     world.insert_resource(UiRenderer::new());
 }
 
 pub fn inventory_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let Some(player_entity) = world
         .get_storage::<Player>()
         .and_then(|s| s.iter().next().map(|(e, _)| e))
@@ -55,7 +60,6 @@ pub fn inventory_system(world: &mut World) {
     };
 
     let mut overflow_drops: Vec<ItemStack> = Vec::new();
-    let new_mode: CraftingMode;
 
     {
         let mut inv = world
@@ -135,7 +139,6 @@ pub fn inventory_system(world: &mut World) {
             inv.craft_output = None;
         }
 
-        new_mode = inv.mode;
         *world
             .get_storage_mut::<PlayerInventory>()
             .unwrap()
@@ -143,21 +146,7 @@ pub fn inventory_system(world: &mut World) {
             .unwrap() = inv;
     }
 
-    // 5. Sincroniza modo do cursor GLFW (Disabled em jogo, Normal na UI)
-    {
-        let desired_cursor = if new_mode.is_open() {
-            CursorMode::Normal
-        } else {
-            CursorMode::Disabled
-        };
-        let platform = world.resource_mut::<PlatformWindow>();
-        if platform.window.get_cursor_mode() != desired_cursor {
-            platform.window.set_cursor_mode(desired_cursor);
-            world.resource_mut::<InputState>().last_cursor = None;
-        }
-    }
-
-    // 6. Dropa itens excedentes ao fechar inventário
+    // 5. Dropa itens excedentes ao fechar inventário
     if !overflow_drops.is_empty() {
         let drop_origin = world
             .get_storage::<Transform>()

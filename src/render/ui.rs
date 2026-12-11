@@ -3,6 +3,7 @@ use std::mem::size_of;
 use crate::components::{Health, Hunger};
 use crate::items::{CraftingMode, ItemStack, PlayerInventory, HOTBAR_SIZE};
 use crate::render::BitmapTextRenderer;
+use crate::systems::game_state::GameMode;
 
 use super::shader::ShaderProgram;
 
@@ -70,6 +71,97 @@ impl UiSlotRect {
 pub struct UiLayout {
     pub panel_rect: Option<[f32; 4]>, // [x, y, w, h]
     pub slots: Vec<UiSlotRect>,
+}
+
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub enum MenuAction {
+    CreateWorld,
+    Resume,
+    Respawn,
+    ReturnToMenu,
+    Quit,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct MenuButtonRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub label: &'static str,
+    pub action: MenuAction,
+}
+
+impl MenuButtonRect {
+    #[inline]
+    pub fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
+    }
+}
+
+pub fn compute_menu_buttons(screen_w: f32, screen_h: f32, mode: GameMode) -> Vec<MenuButtonRect> {
+    let btn_w = 320.0;
+    let btn_h = 46.0;
+    let bx = (screen_w - btn_w) * 0.5;
+    let cy = screen_h * 0.5;
+
+    match mode {
+        GameMode::MainMenu => vec![
+            MenuButtonRect {
+                x: bx,
+                y: cy + 28.0,
+                w: btn_w,
+                h: btn_h,
+                label: "CRIAR MUNDO",
+                action: MenuAction::CreateWorld,
+            },
+            MenuButtonRect {
+                x: bx,
+                y: cy + 88.0,
+                w: btn_w,
+                h: btn_h,
+                label: "SAIR DO JOGO",
+                action: MenuAction::Quit,
+            },
+        ],
+        GameMode::Paused => vec![
+            MenuButtonRect {
+                x: bx,
+                y: cy - 10.0,
+                w: btn_w,
+                h: btn_h,
+                label: "CONTINUAR",
+                action: MenuAction::Resume,
+            },
+            MenuButtonRect {
+                x: bx,
+                y: cy + 50.0,
+                w: btn_w,
+                h: btn_h,
+                label: "VOLTAR AO MENU",
+                action: MenuAction::ReturnToMenu,
+            },
+        ],
+        GameMode::GameOver => vec![
+            MenuButtonRect {
+                x: bx,
+                y: cy - 10.0,
+                w: btn_w,
+                h: btn_h,
+                label: "RENASCER",
+                action: MenuAction::Respawn,
+            },
+            MenuButtonRect {
+                x: bx,
+                y: cy + 50.0,
+                w: btn_w,
+                h: btn_h,
+                label: "VOLTAR AO MENU",
+                action: MenuAction::ReturnToMenu,
+            },
+        ],
+        GameMode::Playing => Vec::new(),
+    }
 }
 
 /// Calcula o layout determinístico da HUD e das janelas de inventário/crafting table.
@@ -368,6 +460,90 @@ impl UiRenderer {
 
         self.flush_quads(screen_w, screen_h, &verts);
 
+        for (lx, ly, scale, txt) in labels {
+            text.draw_lines(screen_w, screen_h, lx, ly, scale, &[txt]);
+        }
+    }
+
+    pub fn draw_state_overlay(
+        &self,
+        text: &BitmapTextRenderer,
+        screen_w: f32,
+        screen_h: f32,
+        cursor_pos: (f32, f32),
+        mode: GameMode,
+        seed_input: &str,
+    ) {
+        let mut verts = Vec::with_capacity(256);
+        let mut labels: Vec<(f32, f32, f32, String)> = Vec::new();
+
+        let backdrop = match mode {
+            GameMode::MainMenu => [0.02, 0.03, 0.05, 0.35],
+            GameMode::Paused => [0.02, 0.03, 0.05, 0.58],
+            GameMode::GameOver => [0.35, 0.02, 0.02, 0.62],
+            GameMode::Playing => return,
+        };
+        Self::push_rect(&mut verts, 0.0, 0.0, screen_w, screen_h, backdrop);
+
+        let title = match mode {
+            GameMode::MainMenu => "RUSTY STONES",
+            GameMode::Paused => "JOGO PAUSADO",
+            GameMode::GameOver => "VOCE MORREU!",
+            GameMode::Playing => "",
+        };
+        let title_scale = if mode == GameMode::MainMenu { 4.0 } else { 3.0 };
+        let title_w = title.chars().count() as f32 * 8.0 * title_scale;
+        labels.push((
+            (screen_w - title_w) * 0.5,
+            screen_h * 0.5 - 140.0,
+            title_scale,
+            title.to_string(),
+        ));
+
+        if mode == GameMode::MainMenu {
+            let box_w = 320.0;
+            let box_h = 40.0;
+            let bx = (screen_w - box_w) * 0.5;
+            let by = screen_h * 0.5 - 42.0;
+
+            labels.push((bx, by - 22.0, 1.5, "SEED DO MUNDO:".to_string()));
+            Self::push_bordered_box(
+                &mut verts,
+                bx,
+                by,
+                box_w,
+                box_h,
+                [0.08, 0.09, 0.12, 0.92],
+                [0.65, 0.72, 0.82, 1.0],
+                2.0,
+            );
+            let display_seed = format!("{}_", seed_input);
+            labels.push((bx + 12.0, by + 12.0, 2.0, display_seed));
+        }
+
+        let buttons = compute_menu_buttons(screen_w, screen_h, mode);
+        for btn in &buttons {
+            let hovered = btn.contains(cursor_pos.0, cursor_pos.1);
+            let fill = if hovered {
+                [0.24, 0.30, 0.40, 0.95]
+            } else {
+                [0.14, 0.16, 0.20, 0.92]
+            };
+            let border = if hovered {
+                [0.98, 0.85, 0.25, 1.0]
+            } else {
+                [0.48, 0.52, 0.60, 1.0]
+            };
+            Self::push_bordered_box(&mut verts, btn.x, btn.y, btn.w, btn.h, fill, border, 2.0);
+
+            let lbl_scale = 2.0;
+            let lbl_w = btn.label.chars().count() as f32 * 8.0 * lbl_scale;
+            let lx = btn.x + (btn.w - lbl_w) * 0.5;
+            let ly = btn.y + (btn.h - 8.0 * lbl_scale) * 0.5;
+            labels.push((lx, ly, lbl_scale, btn.label.to_string()));
+        }
+
+        self.flush_quads(screen_w, screen_h, &verts);
         for (lx, ly, scale, txt) in labels {
             text.draw_lines(screen_w, screen_h, lx, ly, scale, &[txt]);
         }

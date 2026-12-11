@@ -9,6 +9,7 @@ use crate::math::Vec3;
 use crate::platform::{InputState, Time};
 use crate::render::OverlayRenderer;
 use crate::systems::drops::spawn_drop_entity;
+use crate::systems::game_state::GameState;
 use crate::voxel::{raycast_voxel, BlockId, RaycastHit, VoxelWorld};
 
 const MAX_REACH: f32 = 5.5;
@@ -27,6 +28,13 @@ pub fn init_overlay_system(world: &mut World) {
 }
 
 pub fn block_interaction_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        let interaction = world.resource_mut::<BlockInteraction>();
+        interaction.break_progress = 0.0;
+        interaction.target = None;
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
 
     let Some(player_entity) = world

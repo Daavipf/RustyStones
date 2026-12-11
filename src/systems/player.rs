@@ -9,6 +9,7 @@ use crate::items::PlayerInventory;
 use crate::math::Vec3;
 use crate::platform::{InputState, Time};
 use crate::render::PlayerMesh;
+use crate::systems::game_state::{GameMode, GameState};
 use crate::voxel::{VoxelWorld, CHUNK_HEIGHT};
 
 const EPSILON: f32 = 0.001;
@@ -83,6 +84,10 @@ pub fn spawn_player_system(world: &mut World) {
 }
 
 pub fn player_movement_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
     let (dx, dy, f_in, b_in, l_in, r_in, jump_in, sprint_in, sneak_in, f5_pressed) = {
         let input = world.resource::<InputState>();
@@ -219,6 +224,10 @@ pub fn player_movement_system(world: &mut World) {
 }
 
 pub fn player_physics_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
     let player_entities: Vec<Entity> = world
         .get_storage::<Player>()
@@ -336,6 +345,29 @@ pub fn step_entity_physics(
 
 pub fn update_player_camera_system(world: &mut World) {
     let dt = world.resource::<Time>().delta;
+    let mode = world.resource::<GameState>().mode;
+
+    // Câmera panorâmica orbital suave durante o Menu Inicial
+    if mode == GameMode::MainMenu {
+        world.resource_mut::<GameState>().menu_pan_angle += dt * 0.14;
+        let angle = world.resource::<GameState>().menu_pan_angle;
+        let center = Vec3::new(8.0, 22.0, 8.0);
+        let radius = 34.0;
+        let eye = Vec3::new(
+            center.x + angle.cos() * radius,
+            38.0 + (angle * 0.5).sin() * 3.0,
+            center.z + angle.sin() * radius,
+        );
+
+        if let Some(cam_storage) = world.get_storage_mut::<PlayerCamera>() {
+            for (_, cam) in cam_storage.iter_mut() {
+                cam.computed_eye = eye;
+                cam.computed_target = center;
+            }
+        }
+        return;
+    }
+
     let lerp_factor = (18.0 * dt).min(1.0);
 
     let player_entities: Vec<Entity> = world

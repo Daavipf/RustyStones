@@ -16,6 +16,7 @@ use systems::{
     chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
     debug::{debug_hud_toggle_system, DebugHudState},
     drops::drop_item_system,
+    game_state::{game_state_system, sync_cursor_mode_system, GameState},
     input::{poll_input_system, swap_buffers_system},
     interaction::{block_interaction_system, init_overlay_system, BlockInteraction},
     inventory::{init_ui_renderer_system, inventory_system},
@@ -37,6 +38,7 @@ fn main() {
     world.insert_resource(platform);
     world.insert_resource(InputState::new(1280, 720));
     world.insert_resource(Time::new(now));
+    world.insert_resource(GameState::default());
     world.insert_resource(VoxelWorld::new());
     world.insert_resource(BlockInteraction::default());
     world.insert_resource(WorldTime::default());
@@ -55,6 +57,7 @@ fn main() {
 
     schedule.add_system(Stage::Update, debug_hud_toggle_system);
     schedule.add_system(Stage::Update, inventory_system);
+    schedule.add_system(Stage::Update, game_state_system);
     schedule.add_system(Stage::Update, player_movement_system);
     schedule.add_system(Stage::Update, player_physics_system);
     schedule.add_system(Stage::Update, mob_ai_system);
@@ -64,6 +67,7 @@ fn main() {
     schedule.add_system(Stage::Update, block_interaction_system);
     schedule.add_system(Stage::Update, drop_item_system);
     schedule.add_system(Stage::Update, rebuild_dirty_chunks_system);
+    schedule.add_system(Stage::Update, sync_cursor_mode_system);
 
     schedule.add_system(Stage::Render, render_world_system);
     schedule.add_system(Stage::Render, swap_buffers_system);

@@ -6,15 +6,31 @@ use super::block::BlockId;
 use super::chunk::{Chunk, ChunkCoord, CHUNK_HEIGHT, CHUNK_SIZE};
 use super::lighting::MAX_SKYLIGHT;
 
-#[derive(Default)]
 pub struct VoxelWorld {
+    pub seed: u64,
     pub chunks: HashMap<ChunkCoord, Entity>,
     pub chunk_data: HashMap<ChunkCoord, Chunk>,
+}
+
+impl Default for VoxelWorld {
+    fn default() -> Self {
+        Self {
+            seed: 202608,
+            chunks: HashMap::new(),
+            chunk_data: HashMap::new(),
+        }
+    }
 }
 
 impl VoxelWorld {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn reset_with_seed(&mut self, seed: u64) {
+        self.seed = seed;
+        self.chunks.clear();
+        self.chunk_data.clear();
     }
 
     pub fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockId {

@@ -3,6 +3,7 @@ use glfw::Key;
 use crate::ecs::World;
 use crate::platform::{InputState, Time};
 use crate::render::WorldTime;
+use crate::systems::game_state::GameState;
 
 pub struct DebugHudState {
     pub visible: bool,
@@ -31,7 +32,7 @@ pub fn debug_hud_toggle_system(world: &mut World) {
     }
 
     // Atalhos F6 / F7 para avançar ou retroceder o ciclo solar em tempo real
-    if step_back || step_forward {
+    if world.resource::<GameState>().is_playing() && (step_back || step_forward) {
         let dir = if step_forward { 1.0 } else { -1.0 };
         world
             .resource_mut::<WorldTime>()

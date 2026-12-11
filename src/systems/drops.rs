@@ -3,6 +3,7 @@ use crate::ecs::{Entity, World};
 use crate::items::{ItemId, PlayerInventory};
 use crate::math::Vec3;
 use crate::platform::Time;
+use crate::systems::game_state::GameState;
 use crate::voxel::VoxelWorld;
 
 const DROP_GRAVITY: f32 = 22.0;
@@ -50,6 +51,10 @@ pub fn spawn_drop_entity(world: &mut World, pos: Vec3, item: ItemId, count: u8) 
 
 /// Atualiza física de gravidade/colisão, rotação visual, ímã em direção ao jogador e coleta no inventário.
 pub fn drop_item_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
 
     let player_info = world.get_storage::<Player>().and_then(|players| {

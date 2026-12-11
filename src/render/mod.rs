@@ -16,4 +16,4 @@ pub use player_mesh::PlayerMesh;
 pub use shader::ShaderProgram;
 pub use sky::{SkyRenderer, WorldTime};
 pub use text::BitmapTextRenderer;
-pub use ui::{compute_ui_layout, UiRenderer, UiSlotTarget};
+pub use ui::{compute_menu_buttons, compute_ui_layout, MenuAction, UiRenderer, UiSlotTarget};

@@ -10,6 +10,7 @@ use crate::math::Vec3;
 use crate::platform::Time;
 use crate::render::WorldTime;
 use crate::systems::drops::spawn_drop_entity;
+use crate::systems::game_state::GameState;
 use crate::systems::player::{collides_world, step_entity_physics};
 use crate::voxel::{VoxelWorld, CHUNK_HEIGHT};
 
@@ -109,6 +110,10 @@ pub fn spawn_mob_entity(world: &mut World, kind: MobKind, pos: Vec3) -> Entity {
 
 /// Atualiza IA básica (perambulação/pânico para passivos; perseguição A* e combate para hostis).
 pub fn mob_ai_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
     let is_day = world.resource::<WorldTime>().sun_direction.y > 0.25;
 
@@ -353,6 +358,10 @@ pub fn mob_ai_system(world: &mut World) {
 
 /// Física, colisão voxel e atualização das poses articuladas dos mobs.
 pub fn mob_physics_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
 
     let mob_entities: Vec<Entity> = world

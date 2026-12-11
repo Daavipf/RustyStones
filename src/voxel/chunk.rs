@@ -69,14 +69,16 @@ impl Chunk {
         }
     }
 
-    pub fn generate_terrain(&mut self) {
+    pub fn generate_terrain(&mut self, seed: u64) {
         let wx0 = self.coord.x * CHUNK_SIZE as i32;
         let wz0 = self.coord.z * CHUNK_SIZE as i32;
+        let seed_ox = ((seed & 0xFFFF) as f32) * 0.73;
+        let seed_oz = (((seed >> 16) & 0xFFFF) as f32) * 0.61;
 
         for x in 0..CHUNK_SIZE {
             for z in 0..CHUNK_SIZE {
-                let wx = (wx0 + x as i32) as f32;
-                let wz = (wz0 + z as i32) as f32;
+                let wx = (wx0 + x as i32) as f32 + seed_ox;
+                let wz = (wz0 + z as i32) as f32 + seed_oz;
 
                 let h1 = (wx * 0.06).sin() * 4.0 + (wz * 0.06).cos() * 4.0;
                 let h2 = ((wx + wz) * 0.03).sin() * 3.0;

@@ -4,12 +4,13 @@ use crate::voxel::{build_chunk_mesh, Chunk, ChunkCoord, VoxelWorld};
 const VIEW_RADIUS: i32 = 4;
 
 pub fn init_chunks_system(world: &mut World) {
+    let seed = world.resource::<VoxelWorld>().seed;
     let mut coords = Vec::new();
     for cx in -VIEW_RADIUS..=VIEW_RADIUS {
         for cz in -VIEW_RADIUS..=VIEW_RADIUS {
             let coord = ChunkCoord { x: cx, z: cz };
             let mut chunk = Chunk::new(coord);
-            chunk.generate_terrain();
+            chunk.generate_terrain(seed);
             world
                 .resource_mut::<VoxelWorld>()
                 .chunk_data

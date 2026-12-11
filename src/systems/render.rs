@@ -10,8 +10,9 @@ use crate::render::{
     RiggedModels, ShaderProgram, SkyRenderer, TextureAtlas, UiRenderer, WorldTime,
 };
 use crate::systems::debug::DebugHudState;
+use crate::systems::game_state::{GameMode, GameState};
 use crate::systems::interaction::BlockInteraction;
-use crate::voxel::CHUNK_SIZE;
+use crate::voxel::{VoxelWorld, CHUNK_SIZE};
 
 const VERT_SHADER: &str = r#"
 #version 330 core
@@ -97,7 +98,10 @@ pub fn init_renderer_system(world: &mut World) {
 pub fn render_world_system(world: &mut World) {
     let dt = world.resource::<Time>().delta;
     let fps = world.resource::<Time>().fps;
-    world.resource_mut::<WorldTime>().advance(dt);
+    let game_mode = world.resource::<GameState>().mode;
+    if game_mode == GameMode::Playing || game_mode == GameMode::MainMenu {
+        world.resource_mut::<WorldTime>().advance(dt);
+    }
 
     let (w, h) = world.resource::<InputState>().framebuffer_size;
     let aspect = w as f32 / h.max(1) as f32;
@@ -175,7 +179,7 @@ pub fn render_world_system(world: &mut World) {
         .and_then(|s| s.get(player_entity))
         .copied();
 
-    if cam.perspective != CameraPerspective::FirstPerson {
+    if game_mode != GameMode::MainMenu && cam.perspective != CameraPerspective::FirstPerson {
         if let (Some(t), Some(col), Some(pose)) = (
             player_transform,
             world
@@ -254,24 +258,28 @@ pub fn render_world_system(world: &mut World) {
     }
 
     // 4. Seleção de bloco, rachaduras de quebra e mira
-    let overlay = world.resource::<OverlayRenderer>();
+
     let interaction = world.resource::<BlockInteraction>();
-    if let Some(hit) = interaction.target {
-        overlay.draw_block_selection(&view_proj.0, hit.block_pos, interaction.break_progress);
-    }
 
     let inv_opt = world
         .get_storage::<PlayerInventory>()
         .and_then(|s| s.get(player_entity))
         .cloned();
 
-    let ui_open = inv_opt.as_ref().is_some_and(|inv| inv.mode.is_open());
-    if !ui_open {
-        overlay.draw_crosshair(aspect);
+    if game_mode == GameMode::Playing {
+        let overlay = world.resource::<OverlayRenderer>();
+        if let Some(hit) = interaction.target {
+            overlay.draw_block_selection(&view_proj.0, hit.block_pos, interaction.break_progress);
+        }
+
+        let ui_open = inv_opt.as_ref().is_some_and(|inv| inv.mode.is_open());
+        if !ui_open {
+            overlay.draw_crosshair(aspect);
+        }
     }
 
     // 5. Painel de depuração F3
-    if world.resource::<DebugHudState>().visible {
+    if game_mode == GameMode::Playing && world.resource::<DebugHudState>().visible {
         let pos = player_transform.map_or(cam.computed_eye, |t| t.position);
         let bx = pos.x.floor() as i32;
         let by = pos.y.floor() as i32;
@@ -304,11 +312,12 @@ pub fn render_world_system(world: &mut World) {
         let mob_count = world.get_storage::<Mob>().map_or(0, |s| s.iter().count());
         let hp_val = player_health.map_or(20.0, |h| h.current);
         let food_val = player_hunger.map_or(20.0, |h| h.food);
+        let world_seed = world.resource::<VoxelWorld>().seed;
 
         let lines = [
             format!(
-                "Rusty Stones | FPS: {:.0} | Mobs: {} | HP: {:.0}/20 | Food: {:.0}/20",
-                fps, mob_count, hp_val, food_val
+                "Rusty Stones (Seed: {}) | FPS: {:.0} | Mobs: {} | HP: {:.0}/20 | Food: {:.0}/20",
+                world_seed, fps, mob_count, hp_val, food_val
             ),
             format!("XYZ: {:.2} / {:.2} / {:.2}", pos.x, pos.y, pos.z),
             format!("Chunk: ({}, {}) [local: {} {} {}]", cx, cz, lx, by, lz),
@@ -334,17 +343,31 @@ pub fn render_world_system(world: &mut World) {
     }
 
     // 6. Hotbar, barras de Vida/Fome, inventário 2x2 e Crafting Table 3x3
-    if let Some(inv) = inv_opt {
+    if game_mode == GameMode::Playing {
+        if let Some(inv) = inv_opt {
+            let cursor_pos = world.resource::<InputState>().cursor_pos;
+            let text_renderer = world.resource::<BitmapTextRenderer>();
+            world.resource::<UiRenderer>().draw_inventory_ui(
+                text_renderer,
+                w as f32,
+                h as f32,
+                cursor_pos,
+                &inv,
+                player_health,
+                player_hunger,
+            );
+        }
+    } else {
         let cursor_pos = world.resource::<InputState>().cursor_pos;
         let text_renderer = world.resource::<BitmapTextRenderer>();
-        world.resource::<UiRenderer>().draw_inventory_ui(
+        let seed_str = &world.resource::<GameState>().seed_input;
+        world.resource::<UiRenderer>().draw_state_overlay(
             text_renderer,
             w as f32,
             h as f32,
             cursor_pos,
-            &inv,
-            player_health,
-            player_hunger,
+            game_mode,
+            seed_str,
         );
     }
 }

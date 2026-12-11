@@ -2,12 +2,15 @@ use crate::components::{
     Collider, FallTracker, Health, Hunger, Player, RiggedPose, Transform, Velocity,
 };
 use crate::ecs::{Entity, World};
-use crate::math::Vec3;
 use crate::platform::Time;
-use crate::voxel::{VoxelWorld, CHUNK_HEIGHT};
+use crate::systems::game_state::{GameMode, GameState};
 
-/// Atualiza vida, fome, exaustão, regeneração, dano de queda e respawn do jogador.
+/// Atualiza vida, fome, exaustão, regeneração, dano de queda e transição para GameOver.
 pub fn vitals_system(world: &mut World) {
+    if !world.resource::<GameState>().is_playing() {
+        return;
+    }
+
     let dt = world.resource::<Time>().delta;
 
     let player_entities: Vec<Entity> = world
@@ -93,35 +96,9 @@ pub fn vitals_system(world: &mut World) {
             hunger.starve_timer = 0.0;
         }
 
-        // 4. Respawn automático caso a vida chegue a 0
+        // 4. Transição para tela de GameOver caso a vida chegue a 0
         if health.is_dead() {
-            let spawn_x = 8.0;
-            let spawn_z = 8.0;
-            let mut spawn_y = 32.0;
-            {
-                let vw = world.resource::<VoxelWorld>();
-                for y in (0..CHUNK_HEIGHT as i32).rev() {
-                    if vw.get_block(spawn_x as i32, y, spawn_z as i32).is_solid() {
-                        spawn_y = (y + 1) as f32;
-                        break;
-                    }
-                }
-            }
-            health.current = health.max;
-            health.invuln_timer = 1.5;
-            hunger = Hunger::default();
-            fall = FallTracker::default();
-
-            if let Some(t) = world
-                .get_storage_mut::<Transform>()
-                .unwrap()
-                .get_mut(entity)
-            {
-                t.position = Vec3::new(spawn_x, spawn_y, spawn_z);
-            }
-            if let Some(v) = world.get_storage_mut::<Velocity>().unwrap().get_mut(entity) {
-                v.linear = Vec3::default();
-            }
+            world.resource_mut::<GameState>().mode = GameMode::GameOver;
         }
 
         *world
