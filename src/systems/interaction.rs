@@ -1,7 +1,9 @@
 use glfw::{Key, MouseButton};
 
-use crate::components::{Collider, Player, PlayerCamera, Transform};
-use crate::ecs::World;
+use crate::components::{
+    Collider, Health, Hunger, Mob, MobAi, Player, PlayerCamera, RiggedPose, Transform, Velocity,
+};
+use crate::ecs::{Entity, World};
 use crate::items::{CraftingMode, ItemId, PlayerInventory};
 use crate::math::Vec3;
 use crate::platform::{InputState, Time};
@@ -10,6 +12,7 @@ use crate::systems::drops::spawn_drop_entity;
 use crate::voxel::{raycast_voxel, BlockId, RaycastHit, VoxelWorld};
 
 const MAX_REACH: f32 = 5.5;
+const MELEE_REACH: f32 = 3.8;
 const PLACE_COOLDOWN: f32 = 0.20;
 
 #[derive(Default)]
@@ -43,10 +46,11 @@ pub fn block_interaction_system(world: &mut World) {
         return;
     }
 
-    let (left_down, right_down, right_just_pressed, sneak_down) = {
+    let (left_down, left_just_pressed, right_down, right_just_pressed, sneak_down) = {
         let input = world.resource::<InputState>();
         (
             input.is_mouse_down(MouseButton::Button1),
+            input.is_mouse_just_pressed(MouseButton::Button1),
             input.is_mouse_down(MouseButton::Button2),
             input.is_mouse_just_pressed(MouseButton::Button2),
             input.is_key_down(Key::LeftShift),
@@ -85,6 +89,78 @@ pub fn block_interaction_system(world: &mut World) {
         .unwrap()
         .forward(yaw, pitch);
 
+    // 0. Combate corpo a corpo contra mobs na linha de visão ao clicar com botão esquerdo
+    if left_just_pressed {
+        if let Some(pose) = world
+            .get_storage_mut::<RiggedPose>()
+            .and_then(|s| s.get_mut(player_entity))
+        {
+            pose.swing_progress = 1.0;
+        }
+
+        if let Some(mob_target) = raycast_mob(world, eye, forward, MELEE_REACH) {
+            let dmg = held_attack_damage(world, player_entity);
+            let damaged = world
+                .get_storage_mut::<Health>()
+                .and_then(|s| s.get_mut(mob_target))
+                .is_some_and(|h| h.apply_damage(dmg));
+
+            if damaged {
+                let horiz = Vec3::new(forward.x, 0.0, forward.z).normalize();
+                if let Some(vel) = world
+                    .get_storage_mut::<Velocity>()
+                    .and_then(|s| s.get_mut(mob_target))
+                {
+                    vel.linear.x += horiz.x * 5.5;
+                    vel.linear.y = 4.0;
+                    vel.linear.z += horiz.z * 5.5;
+                }
+                if let Some(ai) = world
+                    .get_storage_mut::<MobAi>()
+                    .and_then(|s| s.get_mut(mob_target))
+                {
+                    ai.panic_timer = 3.5;
+                    ai.wander_dir = horiz;
+                }
+            }
+            world.resource_mut::<BlockInteraction>().break_progress = 0.0;
+            return;
+        }
+    }
+
+    // 1. Consumo de comida na mão ao clicar com botão direito
+    if right_just_pressed {
+        let held_food = world
+            .get_storage::<PlayerInventory>()
+            .and_then(|s| s.get(player_entity))
+            .and_then(|inv| inv.held_stack())
+            .and_then(|st| st.item.def().food);
+
+        if let Some((nutrition, sat)) = held_food {
+            let can_eat = world
+                .get_storage::<Hunger>()
+                .and_then(|s| s.get(player_entity))
+                .is_some_and(|h| h.can_eat());
+
+            if can_eat {
+                if let Some(h) = world
+                    .get_storage_mut::<Hunger>()
+                    .and_then(|s| s.get_mut(player_entity))
+                {
+                    h.eat(nutrition, sat);
+                }
+                if let Some(inv) = world
+                    .get_storage_mut::<PlayerInventory>()
+                    .and_then(|s| s.get_mut(player_entity))
+                {
+                    inv.consume_held_one();
+                }
+                world.resource_mut::<BlockInteraction>().place_timer = PLACE_COOLDOWN;
+                return;
+            }
+        }
+    }
+
     let hit = {
         let vw = world.resource::<VoxelWorld>();
         raycast_voxel(vw, eye, forward, MAX_REACH)
@@ -101,7 +177,7 @@ pub fn block_interaction_system(world: &mut World) {
         return;
     };
 
-    // 1. Quebra progressiva baseada na dureza do material e spawn de DropItem
+    // 2. Quebra progressiva baseada na dureza do material e spawn de DropItem
     if left_down {
         let def = hit.block.def();
         let speed_mult = held_mining_multiplier(world, player_entity);
@@ -140,7 +216,7 @@ pub fn block_interaction_system(world: &mut World) {
         world.resource_mut::<BlockInteraction>().break_progress = 0.0;
     }
 
-    // 2. Interação com bloco interativo (ex: Crafting Table) ao clicar com botão direito sem Shift
+    // 3. Interação com bloco interativo (ex: Crafting Table) ao clicar com botão direito sem Shift
     if right_just_pressed && !sneak_down && hit.block.def().interactable {
         if hit.block == BlockId::CraftingTable {
             if let Some(inv_storage) = world.get_storage_mut::<PlayerInventory>() {
@@ -153,7 +229,7 @@ pub fn block_interaction_system(world: &mut World) {
         }
     }
 
-    // 3. Colocação de bloco a partir do slot ativo da hotbar do jogador
+    // 4. Colocação de bloco a partir do slot ativo da hotbar do jogador
     let can_place = right_just_pressed
         || (right_down && world.resource::<BlockInteraction>().place_timer <= 0.0);
 
@@ -184,6 +260,87 @@ pub fn block_interaction_system(world: &mut World) {
                 }
             }
         }
+    }
+}
+
+fn raycast_mob(world: &World, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Entity> {
+    let mobs = world.get_storage::<Mob>()?;
+    let transforms = world.get_storage::<Transform>()?;
+    let colliders = world.get_storage::<Collider>()?;
+
+    let mut best_entity = None;
+    let mut best_t = max_dist;
+
+    for (entity, _) in mobs.iter() {
+        let (Some(t), Some(c)) = (transforms.get(entity), colliders.get(entity)) else {
+            continue;
+        };
+        let min = Vec3::new(
+            t.position.x - c.half_extents.x,
+            t.position.y,
+            t.position.z - c.half_extents.z,
+        );
+        let max = Vec3::new(
+            t.position.x + c.half_extents.x,
+            t.position.y + c.half_extents.y * 2.0,
+            t.position.z + c.half_extents.z,
+        );
+        if let Some(hit_t) = intersect_ray_aabb(origin, dir, min, max) {
+            if hit_t <= best_t {
+                best_t = hit_t;
+                best_entity = Some(entity);
+            }
+        }
+    }
+
+    best_entity
+}
+
+fn intersect_ray_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<f32> {
+    let inv_x = if dir.x.abs() > 1e-6 {
+        1.0 / dir.x
+    } else {
+        f32::INFINITY
+    };
+    let inv_y = if dir.y.abs() > 1e-6 {
+        1.0 / dir.y
+    } else {
+        f32::INFINITY
+    };
+    let inv_z = if dir.z.abs() > 1e-6 {
+        1.0 / dir.z
+    } else {
+        f32::INFINITY
+    };
+
+    let t1 = (min.x - origin.x) * inv_x;
+    let t2 = (max.x - origin.x) * inv_x;
+    let t3 = (min.y - origin.y) * inv_y;
+    let t4 = (max.y - origin.y) * inv_y;
+    let t5 = (min.z - origin.z) * inv_z;
+    let t6 = (max.z - origin.z) * inv_z;
+
+    let tmin = t1.min(t2).max(t3.min(t4)).max(t5.min(t6));
+    let tmax = t1.max(t2).min(t3.max(t4)).min(t5.max(t6));
+
+    if tmax >= 0.0 && tmin <= tmax {
+        Some(tmin.max(0.0))
+    } else {
+        None
+    }
+}
+
+fn held_attack_damage(world: &World, player_entity: u32) -> f32 {
+    let held = world
+        .get_storage::<PlayerInventory>()
+        .and_then(|s| s.get(player_entity))
+        .and_then(|inv| inv.held_stack())
+        .map(|st| st.item);
+
+    match held {
+        Some(ItemId::WoodenPickaxe) => 3.0,
+        Some(ItemId::StonePickaxe) => 4.5,
+        _ => 2.0,
     }
 }
 

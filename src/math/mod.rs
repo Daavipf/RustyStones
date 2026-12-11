@@ -48,6 +48,38 @@ impl Vec3 {
 pub struct Mat4(pub [f32; 16]);
 
 impl Mat4 {
+    pub const fn identity() -> Self {
+        Self([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    pub fn translate(x: f32, y: f32, z: f32) -> Self {
+        Self([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0,
+        ])
+    }
+
+    pub fn scale(x: f32, y: f32, z: f32) -> Self {
+        Self([
+            x, 0.0, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, 0.0, z, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    pub fn rotate_x(rad: f32) -> Self {
+        let (s, c) = rad.sin_cos();
+        Self([
+            1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
+    pub fn rotate_y(rad: f32) -> Self {
+        let (s, c) = rad.sin_cos();
+        Self([
+            c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ])
+    }
+
     pub fn perspective(fov_rad: f32, aspect: f32, near: f32, far: f32) -> Self {
         let f = 1.0 / (fov_rad * 0.5).tan();
         let nf = 1.0 / (near - far);
@@ -194,9 +226,7 @@ impl Mat4 {
 
         let mut det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
         if det.abs() < 1e-8 {
-            return Self([
-                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-            ]);
+            return Self::identity();
         }
         det = 1.0 / det;
         for v in &mut inv {

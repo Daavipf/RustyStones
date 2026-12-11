@@ -4,5 +4,7 @@ pub mod drops;
 pub mod input;
 pub mod interaction;
 pub mod inventory;
+pub mod mob;
 pub mod player;
 pub mod render;
+pub mod vitals;

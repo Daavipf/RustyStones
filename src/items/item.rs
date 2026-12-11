@@ -14,6 +14,10 @@ pub enum ItemId {
     Stick = 8,
     WoodenPickaxe = 9,
     StonePickaxe = 10,
+    RawPorkchop = 11,
+    CookedPorkchop = 12,
+    RawMutton = 13,
+    RottenFlesh = 14,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -22,17 +26,20 @@ pub struct ItemDef {
     pub short_label: &'static str,
     pub max_stack: u8,
     pub place_block: Option<BlockId>,
+    /// `(nutrição_fome, saturação)` quando consumível como alimento.
+    pub food: Option<(f32, f32)>,
     pub color: [f32; 3],
     pub tile_idx: usize,
 }
 
-pub const ITEM_DEFS: [ItemDef; 11] = [
+pub const ITEM_DEFS: [ItemDef; 15] = [
     // 0: Dirt
     ItemDef {
         name: "Dirt",
         short_label: "DIRT",
         max_stack: 64,
         place_block: Some(BlockId::Dirt),
+        food: None,
         color: [0.56, 0.39, 0.25],
         tile_idx: 3,
     },
@@ -42,6 +49,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "GRAS",
         max_stack: 64,
         place_block: Some(BlockId::Grass),
+        food: None,
         color: [0.36, 0.78, 0.28],
         tile_idx: 1,
     },
@@ -51,6 +59,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "STON",
         max_stack: 64,
         place_block: Some(BlockId::Stone),
+        food: None,
         color: [0.55, 0.57, 0.60],
         tile_idx: 4,
     },
@@ -60,6 +69,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "COBL",
         max_stack: 64,
         place_block: Some(BlockId::Cobblestone),
+        food: None,
         color: [0.46, 0.48, 0.50],
         tile_idx: 5,
     },
@@ -69,6 +79,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "WOOD",
         max_stack: 64,
         place_block: Some(BlockId::Wood),
+        food: None,
         color: [0.65, 0.48, 0.28],
         tile_idx: 6,
     },
@@ -78,6 +89,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "PLNK",
         max_stack: 64,
         place_block: Some(BlockId::Planks),
+        food: None,
         color: [0.76, 0.60, 0.36],
         tile_idx: 8,
     },
@@ -87,6 +99,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "GLAS",
         max_stack: 64,
         place_block: Some(BlockId::Glass),
+        food: None,
         color: [0.78, 0.92, 0.96],
         tile_idx: 7,
     },
@@ -96,6 +109,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "TABL",
         max_stack: 64,
         place_block: Some(BlockId::CraftingTable),
+        food: None,
         color: [0.70, 0.50, 0.28],
         tile_idx: 9,
     },
@@ -105,6 +119,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "STCK",
         max_stack: 64,
         place_block: None,
+        food: None,
         color: [0.62, 0.44, 0.22],
         tile_idx: 0,
     },
@@ -114,6 +129,7 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "WPIC",
         max_stack: 1,
         place_block: None,
+        food: None,
         color: [0.78, 0.61, 0.34],
         tile_idx: 0,
     },
@@ -123,7 +139,48 @@ pub const ITEM_DEFS: [ItemDef; 11] = [
         short_label: "SPIC",
         max_stack: 1,
         place_block: None,
+        food: None,
         color: [0.60, 0.63, 0.68],
+        tile_idx: 0,
+    },
+    // 11: RawPorkchop
+    ItemDef {
+        name: "RawPorkchop",
+        short_label: "PORK",
+        max_stack: 64,
+        place_block: None,
+        food: Some((3.0, 1.8)),
+        color: [0.92, 0.56, 0.58],
+        tile_idx: 0,
+    },
+    // 12: CookedPorkchop
+    ItemDef {
+        name: "CookedPorkchop",
+        short_label: "COOK",
+        max_stack: 64,
+        place_block: None,
+        food: Some((8.0, 12.8)),
+        color: [0.78, 0.46, 0.28],
+        tile_idx: 0,
+    },
+    // 13: RawMutton
+    ItemDef {
+        name: "RawMutton",
+        short_label: "MUTN",
+        max_stack: 64,
+        place_block: None,
+        food: Some((2.0, 1.2)),
+        color: [0.84, 0.38, 0.38],
+        tile_idx: 0,
+    },
+    // 14: RottenFlesh
+    ItemDef {
+        name: "RottenFlesh",
+        short_label: "FLSH",
+        max_stack: 64,
+        place_block: None,
+        food: Some((4.0, 0.8)),
+        color: [0.46, 0.58, 0.28],
         tile_idx: 0,
     },
 ];
@@ -147,6 +204,10 @@ impl ItemId {
             "Stick" => Some(Self::Stick),
             "WoodenPickaxe" => Some(Self::WoodenPickaxe),
             "StonePickaxe" => Some(Self::StonePickaxe),
+            "RawPorkchop" => Some(Self::RawPorkchop),
+            "CookedPorkchop" => Some(Self::CookedPorkchop),
+            "RawMutton" => Some(Self::RawMutton),
+            "RottenFlesh" => Some(Self::RottenFlesh),
             _ => None,
         }
     }

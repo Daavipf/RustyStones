@@ -19,11 +19,13 @@ use systems::{
     input::{poll_input_system, swap_buffers_system},
     interaction::{block_interaction_system, init_overlay_system, BlockInteraction},
     inventory::{init_ui_renderer_system, inventory_system},
+    mob::{mob_ai_system, mob_physics_system, spawn_initial_mobs_system},
     player::{
         player_movement_system, player_physics_system, spawn_player_system,
         update_player_camera_system,
     },
     render::{init_renderer_system, render_world_system},
+    vitals::vitals_system,
 };
 use voxel::VoxelWorld;
 
@@ -47,6 +49,7 @@ fn main() {
     schedule.add_system(Stage::Startup, init_ui_renderer_system);
     schedule.add_system(Stage::Startup, init_chunks_system);
     schedule.add_system(Stage::Startup, spawn_player_system);
+    schedule.add_system(Stage::Startup, spawn_initial_mobs_system);
 
     schedule.add_system(Stage::Input, poll_input_system);
 
@@ -54,6 +57,9 @@ fn main() {
     schedule.add_system(Stage::Update, inventory_system);
     schedule.add_system(Stage::Update, player_movement_system);
     schedule.add_system(Stage::Update, player_physics_system);
+    schedule.add_system(Stage::Update, mob_ai_system);
+    schedule.add_system(Stage::Update, mob_physics_system);
+    schedule.add_system(Stage::Update, vitals_system);
     schedule.add_system(Stage::Update, update_player_camera_system);
     schedule.add_system(Stage::Update, block_interaction_system);
     schedule.add_system(Stage::Update, drop_item_system);

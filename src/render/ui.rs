@@ -1,5 +1,6 @@
 use std::mem::size_of;
 
+use crate::components::{Health, Hunger};
 use crate::items::{CraftingMode, ItemStack, PlayerInventory, HOTBAR_SIZE};
 use crate::render::BitmapTextRenderer;
 
@@ -232,10 +233,47 @@ impl UiRenderer {
         screen_h: f32,
         cursor_pos: (f32, f32),
         inv: &PlayerInventory,
+        health: Option<Health>,
+        hunger: Option<Hunger>,
     ) {
         let layout = compute_ui_layout(screen_w, screen_h, inv.mode);
         let mut verts = Vec::with_capacity(MAX_UI_QUADS * 4);
         let mut labels: Vec<(f32, f32, f32, String)> = Vec::new();
+
+        // Barras de Vida (esquerda) e Fome (direita) logo acima da hotbar quando em jogo
+        if !inv.mode.is_open() {
+            let hotbar_w = HOTBAR_SIZE as f32 * SLOT_SIZE + (HOTBAR_SIZE - 1) as f32 * SLOT_GAP;
+            let hotbar_x = (screen_w - hotbar_w) * 0.5;
+            let bars_y = screen_h - SLOT_SIZE - 34.0;
+
+            if let Some(hp) = health {
+                Self::push_segmented_bar(
+                    &mut verts,
+                    hotbar_x,
+                    bars_y,
+                    10,
+                    hp.current,
+                    hp.max,
+                    [0.88, 0.16, 0.20, 1.0],
+                    [0.22, 0.06, 0.08, 0.85],
+                );
+            }
+            if let Some(hg) = hunger {
+                let icon_w = 14.0;
+                let icon_gap = 3.0;
+                let total_w = 10.0 * icon_w + 9.0 * icon_gap;
+                Self::push_segmented_bar(
+                    &mut verts,
+                    hotbar_x + hotbar_w - total_w,
+                    bars_y,
+                    10,
+                    hg.food,
+                    hg.max_food,
+                    [0.78, 0.48, 0.18, 1.0],
+                    [0.20, 0.12, 0.05, 0.85],
+                );
+            }
+        }
 
         // Fundo escurecido e janela modal quando aberto
         if let Some([px, py, pw, ph]) = layout.panel_rect {
@@ -265,7 +303,6 @@ impl UiRenderer {
             };
             labels.push((px + 18.0, py + 12.0, 1.5, title.to_string()));
 
-            // Seta visual entre a grade e o resultado
             let dim = inv.mode.grid_dim();
             let arrow_x = px + 36.0 + 3.0 * (SLOT_SIZE + SLOT_GAP) + 18.0;
             let arrow_y = py + 34.0 + (dim as f32 - 1.0) * 0.5 * (SLOT_SIZE + SLOT_GAP) + 14.0;
@@ -336,6 +373,43 @@ impl UiRenderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn push_segmented_bar(
+        verts: &mut Vec<RectVertex>,
+        x: f32,
+        y: f32,
+        segments: usize,
+        value: f32,
+        max_value: f32,
+        fill_color: [f32; 4],
+        empty_color: [f32; 4],
+    ) {
+        let icon_w = 14.0;
+        let icon_h = 13.0;
+        let gap = 3.0;
+        let per_seg = max_value / segments as f32;
+
+        for i in 0..segments {
+            let sx = x + i as f32 * (icon_w + gap);
+            Self::push_bordered_box(
+                verts,
+                sx,
+                y,
+                icon_w,
+                icon_h,
+                empty_color,
+                [0.08, 0.08, 0.10, 0.95],
+                1.5,
+            );
+            let seg_min = i as f32 * per_seg;
+            let frac = ((value - seg_min) / per_seg).clamp(0.0, 1.0);
+            if frac > 0.0 {
+                let inner_w = (icon_w - 3.0) * frac;
+                Self::push_rect(verts, sx + 1.5, y + 1.5, inner_w, icon_h - 3.0, fill_color);
+            }
+        }
+    }
+
     fn push_item_icon(
         verts: &mut Vec<RectVertex>,
         labels: &mut Vec<(f32, f32, f32, String)>,
@@ -347,7 +421,6 @@ impl UiRenderer {
         let pad = 8.0;
         let icon_size = SLOT_SIZE - pad * 2.0;
 
-        // Sombra e bloco colorido representando o item
         Self::push_rect(
             verts,
             x + pad + 2.0,

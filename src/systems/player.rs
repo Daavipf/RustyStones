@@ -1,6 +1,9 @@
 use glfw::Key;
 
-use crate::components::{CameraPerspective, Collider, Player, PlayerCamera, Transform, Velocity};
+use crate::components::{
+    CameraPerspective, Collider, FallTracker, Health, Hunger, Player, PlayerCamera, RiggedPose,
+    Transform, Velocity,
+};
 use crate::ecs::{Entity, World};
 use crate::items::PlayerInventory;
 use crate::math::Vec3;
@@ -73,6 +76,10 @@ pub fn spawn_player_system(world: &mut World) {
     );
     world.insert_component(player_entity, PlayerMesh::build(0.3, 1.8));
     world.insert_component(player_entity, PlayerInventory::default());
+    world.insert_component(player_entity, Health::new(20.0));
+    world.insert_component(player_entity, Hunger::default());
+    world.insert_component(player_entity, FallTracker::default());
+    world.insert_component(player_entity, RiggedPose::default());
 }
 
 pub fn player_movement_system(world: &mut World) {
@@ -103,6 +110,11 @@ pub fn player_movement_system(world: &mut World) {
             .get_storage::<PlayerInventory>()
             .and_then(|s| s.get(entity))
             .is_some_and(|inv| inv.mode.is_open());
+
+        let can_sprint = world
+            .get_storage::<Hunger>()
+            .and_then(|s| s.get(entity))
+            .is_none_or(|h| h.food > 6.0);
 
         let player = *world.get_storage::<Player>().unwrap().get(entity).unwrap();
         let sens = world
@@ -169,7 +181,7 @@ pub fn player_movement_system(world: &mut World) {
 
         let speed = if is_sneaking {
             player.sneak_speed
-        } else if sprint_in && f_in {
+        } else if sprint_in && f_in && can_sprint {
             player.sprint_speed
         } else {
             player.walk_speed
@@ -235,7 +247,6 @@ pub fn player_physics_system(world: &mut World) {
         {
             let vw = world.resource::<VoxelWorld>();
 
-            // Proteção contra queda de bordas ao agachar no chão
             if col.sneaking && col.on_ground {
                 let step_x = vel.x * dt;
                 if step_x.abs() > 0.0
@@ -251,46 +262,7 @@ pub fn player_physics_system(world: &mut World) {
                 }
             }
 
-            // Integração e resolução separada por eixo (Y -> X -> Z)
-            pos.y += vel.y * dt;
-            col.on_ground = false;
-            if collides_world(vw, pos, &col) {
-                if vel.y < 0.0 {
-                    pos.y = (pos.y.floor()) + 1.0;
-                    while collides_world(vw, pos, &col) {
-                        pos.y += 0.01;
-                    }
-                    col.on_ground = true;
-                } else if vel.y > 0.0 {
-                    let top = pos.y + col.half_extents.y * 2.0;
-                    pos.y = top.floor() - col.half_extents.y * 2.0 - EPSILON;
-                }
-                vel.y = 0.0;
-            }
-
-            pos.x += vel.x * dt;
-            if collides_world(vw, pos, &col) {
-                if vel.x > 0.0 {
-                    let max_x = pos.x + col.half_extents.x;
-                    pos.x = max_x.floor() - col.half_extents.x - EPSILON;
-                } else if vel.x < 0.0 {
-                    let min_x = pos.x - col.half_extents.x;
-                    pos.x = min_x.floor() + 1.0 + col.half_extents.x + EPSILON;
-                }
-                vel.x = 0.0;
-            }
-
-            pos.z += vel.z * dt;
-            if collides_world(vw, pos, &col) {
-                if vel.z > 0.0 {
-                    let max_z = pos.z + col.half_extents.z;
-                    pos.z = max_z.floor() - col.half_extents.z - EPSILON;
-                } else if vel.z < 0.0 {
-                    let min_z = pos.z - col.half_extents.z;
-                    pos.z = min_z.floor() + 1.0 + col.half_extents.z + EPSILON;
-                }
-                vel.z = 0.0;
-            }
+            step_entity_physics(vw, &mut pos, &mut vel, &mut col, dt);
         }
 
         world
@@ -310,6 +282,55 @@ pub fn player_physics_system(world: &mut World) {
             .unwrap()
             .get_mut(entity)
             .unwrap() = col;
+    }
+}
+
+/// Integração e resolução AABB por eixo (Y -> X -> Z) compartilhada entre jogador e mobs.
+pub fn step_entity_physics(
+    vw: &VoxelWorld,
+    pos: &mut Vec3,
+    vel: &mut Vec3,
+    col: &mut Collider,
+    dt: f32,
+) {
+    pos.y += vel.y * dt;
+    col.on_ground = false;
+    if collides_world(vw, *pos, col) {
+        if vel.y < 0.0 {
+            pos.y = pos.y.floor() + 1.0;
+            while collides_world(vw, *pos, col) {
+                pos.y += 0.01;
+            }
+            col.on_ground = true;
+        } else if vel.y > 0.0 {
+            let top = pos.y + col.half_extents.y * 2.0;
+            pos.y = top.floor() - col.half_extents.y * 2.0 - EPSILON;
+        }
+        vel.y = 0.0;
+    }
+
+    pos.x += vel.x * dt;
+    if collides_world(vw, *pos, col) {
+        if vel.x > 0.0 {
+            let max_x = pos.x + col.half_extents.x;
+            pos.x = max_x.floor() - col.half_extents.x - EPSILON;
+        } else if vel.x < 0.0 {
+            let min_x = pos.x - col.half_extents.x;
+            pos.x = min_x.floor() + 1.0 + col.half_extents.x + EPSILON;
+        }
+        vel.x = 0.0;
+    }
+
+    pos.z += vel.z * dt;
+    if collides_world(vw, *pos, col) {
+        if vel.z > 0.0 {
+            let max_z = pos.z + col.half_extents.z;
+            pos.z = max_z.floor() - col.half_extents.z - EPSILON;
+        } else if vel.z < 0.0 {
+            let min_z = pos.z - col.half_extents.z;
+            pos.z = min_z.floor() + 1.0 + col.half_extents.z + EPSILON;
+        }
+        vel.z = 0.0;
     }
 }
 
@@ -389,7 +410,7 @@ pub fn update_player_camera_system(world: &mut World) {
     }
 }
 
-fn collides_world(vw: &VoxelWorld, pos: Vec3, col: &Collider) -> bool {
+pub fn collides_world(vw: &VoxelWorld, pos: Vec3, col: &Collider) -> bool {
     let min_x = (pos.x - col.half_extents.x).floor() as i32;
     let max_x = (pos.x + col.half_extents.x - EPSILON).floor() as i32;
     let min_y = pos.y.floor() as i32;

@@ -1,0 +1,75 @@
+{
+  "recipes": [
+    {
+      "name": "Planks",
+      "grid_size": 1,
+      "pattern": [["Wood"]],
+      "output": {
+        "item": "Planks",
+        "count": 4
+      }
+    },
+    {
+      "name": "Stick",
+      "grid_size": 2,
+      "pattern": [
+        ["Planks", null],
+        ["Planks", null]
+      ],
+      "output": {
+        "item": "Stick",
+        "count": 4
+      }
+    },
+    {
+      "name": "CraftingTable",
+      "grid_size": 2,
+      "pattern": [
+        ["Planks", "Planks"],
+        ["Planks", "Planks"]
+      ],
+      "output": {
+        "item": "CraftingTable",
+        "count": 1
+      }
+    },
+    {
+      "name": "WoodenPickaxe",
+      "grid_size": 3,
+      "pattern": [
+        ["Planks", "Planks", "Planks"],
+        [null, "Stick", null],
+        [null, "Stick", null]
+      ],
+      "output": {
+        "item": "WoodenPickaxe",
+        "count": 1
+      }
+    },
+    {
+      "name": "StonePickaxe",
+      "grid_size": 3,
+      "pattern": [
+        ["Cobblestone", "Cobblestone", "Cobblestone"],
+        [null, "Stick", null],
+        [null, "Stick", null]
+      ],
+      "output": {
+        "item": "StonePickaxe",
+        "count": 1
+      }
+    },
+    {
+      "name": "CookedPorkchop",
+      "grid_size": 2,
+      "pattern": [
+        ["RawPorkchop", "Planks"],
+        [null, null]
+      ],
+      "output": {
+        "item": "CookedPorkchop",
+        "count": 1
+      }
+    }
+  ]
+}
