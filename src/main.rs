@@ -13,7 +13,7 @@ use items::RecipeCatalog;
 use platform::{InputState, PlatformWindow, Time};
 use render::WorldTime;
 use systems::{
-    chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system},
+    chunk_gen::{init_chunks_system, rebuild_dirty_chunks_system, update_chunk_pipeline_system},
     debug::{debug_hud_toggle_system, DebugHudState},
     drops::drop_item_system,
     game_state::{game_state_system, sync_cursor_mode_system, GameState},
@@ -28,7 +28,7 @@ use systems::{
     render::{init_renderer_system, render_world_system},
     vitals::vitals_system,
 };
-use voxel::VoxelWorld;
+use voxel::{VoxelWorld, WorldGenPipeline};
 
 fn main() {
     let platform = PlatformWindow::new(1280, 720, "Rusty Stones");
@@ -40,6 +40,7 @@ fn main() {
     world.insert_resource(Time::new(now));
     world.insert_resource(GameState::default());
     world.insert_resource(VoxelWorld::new());
+    world.insert_resource(WorldGenPipeline::new(202608));
     world.insert_resource(BlockInteraction::default());
     world.insert_resource(WorldTime::default());
     world.insert_resource(DebugHudState::default());
@@ -66,6 +67,7 @@ fn main() {
     schedule.add_system(Stage::Update, update_player_camera_system);
     schedule.add_system(Stage::Update, block_interaction_system);
     schedule.add_system(Stage::Update, drop_item_system);
+    schedule.add_system(Stage::Update, update_chunk_pipeline_system);
     schedule.add_system(Stage::Update, rebuild_dirty_chunks_system);
     schedule.add_system(Stage::Update, sync_cursor_mode_system);
 

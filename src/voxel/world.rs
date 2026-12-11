@@ -78,6 +78,10 @@ impl VoxelWorld {
             return false;
         };
 
+        if !chunk.stage.is_ready() {
+            return false;
+        }
+
         if chunk.get(lx, wy as usize, lz) == block {
             return false;
         }

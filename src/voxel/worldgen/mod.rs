@@ -1,11 +1,17 @@
 pub mod config;
 pub mod noise;
+pub mod pipeline;
 
 pub use config::{
     eval_spline, AquiferConfig, CavesConfig, ClimateConfig, DomainWarpConfig, NoiseLayerConfig,
     SkyIslandsConfig, SplinePoint, TerrainConfig, WorldGenConfig,
 };
 pub use noise::{fbm_2d, fbm_3d, mix_seed, ridged_2d, simplex_2d, simplex_3d, warp_2d};
+pub use pipeline::{
+    execute_stage, stage_base_terrain, stage_carve_caves, stage_propagate_lighting,
+    stage_surface_rules, ChunkSnapshot, NeighborWindow3x3, StageResult, StageTask,
+    WorldGenPipeline, DENSITY_CELL_X, DENSITY_CELL_Y, DENSITY_CELL_Z, DENSITY_GRID_LEN,
+};
 
 /// Contexto imutável de geração procedural, contendo a seed global e os parâmetros calibrados.
 /// Pode ser compartilhado livremente entre threads de geração sem contenção de locks.

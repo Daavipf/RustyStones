@@ -1,5 +1,6 @@
 use super::block::BlockId;
 use super::lighting::MAX_SKYLIGHT;
+use super::worldgen::{execute_stage, NeighborWindow3x3, WorldGenContext};
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_HEIGHT: usize = 64;
@@ -11,10 +12,47 @@ pub struct ChunkCoord {
     pub z: i32,
 }
 
+#[repr(u8)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
+pub enum ChunkStage {
+    Empty = 0,
+    BaseTerrain = 1,
+    Carved = 2,
+    Surfaced = 3,
+    Lit = 4,
+    Ready = 5,
+}
+
+impl ChunkStage {
+    #[inline]
+    pub const fn next(self) -> Option<Self> {
+        match self {
+            Self::Empty => Some(Self::BaseTerrain),
+            Self::BaseTerrain => Some(Self::Carved),
+            Self::Carved => Some(Self::Surfaced),
+            Self::Surfaced => Some(Self::Lit),
+            Self::Lit => Some(Self::Ready),
+            Self::Ready => None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_at_least(self, required: Self) -> bool {
+        (self as u8) >= (required as u8)
+    }
+
+    #[inline]
+    pub const fn is_ready(self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
 pub struct Chunk {
     pub coord: ChunkCoord,
     pub blocks: Box<[BlockId; CHUNK_VOLUME]>,
     pub skylight: Box<[u8; CHUNK_VOLUME]>,
+    pub stage: ChunkStage,
+    pub in_flight: bool,
     pub dirty: bool,
 }
 
@@ -24,6 +62,8 @@ impl Chunk {
             coord,
             blocks: Box::new([BlockId::Air; CHUNK_VOLUME]),
             skylight: Box::new([MAX_SKYLIGHT; CHUNK_VOLUME]),
+            stage: ChunkStage::Empty,
+            in_flight: false,
             dirty: true,
         }
     }
@@ -69,34 +109,24 @@ impl Chunk {
         }
     }
 
+    /// Execução síncrona completa através dos estágios do pipeline (compatibilidade e testes).
     pub fn generate_terrain(&mut self, seed: u64) {
-        let wx0 = self.coord.x * CHUNK_SIZE as i32;
-        let wz0 = self.coord.z * CHUNK_SIZE as i32;
-        let seed_ox = ((seed & 0xFFFF) as f32) * 0.73;
-        let seed_oz = (((seed >> 16) & 0xFFFF) as f32) * 0.61;
-
-        for x in 0..CHUNK_SIZE {
-            for z in 0..CHUNK_SIZE {
-                let wx = (wx0 + x as i32) as f32 + seed_ox;
-                let wz = (wz0 + z as i32) as f32 + seed_oz;
-
-                let h1 = (wx * 0.06).sin() * 4.0 + (wz * 0.06).cos() * 4.0;
-                let h2 = ((wx + wz) * 0.03).sin() * 3.0;
-                let height = (18.0 + h1 + h2).clamp(4.0, (CHUNK_HEIGHT - 2) as f32) as usize;
-
-                for y in 0..=height {
-                    let block = if y == height {
-                        BlockId::Grass
-                    } else if y + 3 >= height {
-                        BlockId::Dirt
-                    } else {
-                        BlockId::Stone
-                    };
-                    self.set(x, y, z, block);
-                }
-            }
+        let ctx = WorldGenContext::with_default_config(seed);
+        let empty_neighbors = NeighborWindow3x3 {
+            chunks: [[None, None, None], [None, None, None], [None, None, None]],
+        };
+        for stage in [
+            ChunkStage::BaseTerrain,
+            ChunkStage::Carved,
+            ChunkStage::Surfaced,
+            ChunkStage::Lit,
+        ] {
+            let (blocks, skylight) = execute_stage(&ctx, self.coord, stage, &empty_neighbors);
+            self.blocks = blocks;
+            self.skylight = skylight;
         }
-        self.recompute_all_skylight();
+        self.stage = ChunkStage::Ready;
+        self.in_flight = false;
         self.dirty = true;
     }
 }
