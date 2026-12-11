@@ -1,13 +1,17 @@
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use crate::voxel::block::BlockId;
 use crate::voxel::chunk::{Chunk, ChunkCoord, ChunkStage, CHUNK_HEIGHT, CHUNK_SIZE, CHUNK_VOLUME};
 use crate::voxel::lighting::MAX_SKYLIGHT;
 use crate::voxel::worldgen::noise::{fbm_2d, fbm_3d};
-use crate::voxel::worldgen::terrain::{evaluate_base_density, sample_terrain_column, ColumnSample};
+use crate::voxel::worldgen::pool::{PooledChunkData, ResourcePool};
+use crate::voxel::worldgen::terrain::{evaluate_base_density, sample_terrain_column};
 use crate::voxel::worldgen::WorldGenContext;
 
 /// Dimensões da grade subamostrada de densidade 3D (células de 4x8x4 voxels).
@@ -20,7 +24,7 @@ pub const DENSITY_GRID_Y: usize = (CHUNK_HEIGHT / DENSITY_CELL_Y) + 1; // 9
 pub const DENSITY_GRID_Z: usize = (CHUNK_SIZE / DENSITY_CELL_Z) + 1; // 5
 pub const DENSITY_GRID_LEN: usize = DENSITY_GRID_X * DENSITY_GRID_Y * DENSITY_GRID_Z; // 225
 
-/// Máximo de tarefas despachadas por frame para manter orçamento < 16.6 ms no i3-6006U.
+/// Máximo de tarefas despachadas por frame para manter orçamento < 16.6 ms.
 pub const MAX_DISPATCH_PER_FRAME: usize = 8;
 /// Máximo de resultados integrados na thread principal por frame.
 pub const MAX_INTEGRATE_PER_FRAME: usize = 8;
@@ -115,10 +119,52 @@ pub struct StageResult {
     pub skylight: Box<[u8; CHUNK_VOLUME]>,
 }
 
-/// Pool persistente de worker threads para geração assíncrona determinística em estágios.
+struct PrioritizedTask {
+    priority_score: i32,
+    task: StageTask,
+}
+
+impl Ord for PrioritizedTask {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // Menor score (menor distância) = maior prioridade no BinaryHeap (Max-Heap invertido)
+        other.priority_score.cmp(&self.priority_score)
+    }
+}
+
+impl PartialOrd for PrioritizedTask {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Eq for PrioritizedTask {}
+impl PartialEq for PrioritizedTask {
+    fn eq(&self, other: &Self) -> bool {
+        self.priority_score == other.priority_score
+    }
+}
+
+struct SharedTaskQueue {
+    heap: Mutex<BinaryHeap<PrioritizedTask>>,
+    cvar: Condvar,
+    shutdown: AtomicBool,
+}
+
+impl SharedTaskQueue {
+    fn new() -> Self {
+        Self {
+            heap: Mutex::new(BinaryHeap::with_capacity(256)),
+            cvar: Condvar::new(),
+            shutdown: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Pool persistente de worker threads com fila priorizada e reuso de memória.
 pub struct WorldGenPipeline {
     pub context: Arc<WorldGenContext>,
-    task_tx: Option<Sender<StageTask>>,
+    pub pool: Arc<ResourcePool>,
+    queue: Arc<SharedTaskQueue>,
     result_rx: Receiver<StageResult>,
     workers: Vec<JoinHandle<()>>,
     pub snapshots: HashMap<ChunkCoord, Arc<ChunkSnapshot>>,
@@ -127,10 +173,28 @@ pub struct WorldGenPipeline {
 impl WorldGenPipeline {
     pub fn new(seed: u64) -> Self {
         let context = Arc::new(WorldGenContext::with_default_config(seed));
-        let (task_tx, task_rx) = mpsc::channel::<StageTask>();
+        let pool = Arc::new(ResourcePool::new(64, 256));
+        let queue = Arc::new(SharedTaskQueue::new());
         let (result_tx, result_rx) = mpsc::channel::<StageResult>();
-        let shared_rx = Arc::new(std::sync::Mutex::new(task_rx));
 
+        let workers = Self::spawn_workers(&context, &pool, &queue, &result_tx);
+
+        Self {
+            context,
+            pool,
+            queue,
+            result_rx,
+            workers,
+            snapshots: HashMap::new(),
+        }
+    }
+
+    fn spawn_workers(
+        context: &Arc<WorldGenContext>,
+        pool: &Arc<ResourcePool>,
+        queue: &Arc<SharedTaskQueue>,
+        result_tx: &Sender<StageResult>,
+    ) -> Vec<JoinHandle<()>> {
         // Reserva 1 núcleo para o loop principal/OpenGL; no mínimo 1 worker thread.
         let num_workers = thread::available_parallelism()
             .map(|n| n.get().saturating_sub(1).max(1))
@@ -138,64 +202,116 @@ impl WorldGenPipeline {
             .min(4);
 
         let mut workers = Vec::with_capacity(num_workers);
-        for _ in 0..num_workers {
-            let rx = Arc::clone(&shared_rx);
+        for id in 0..num_workers {
+            let q = Arc::clone(queue);
             let tx = result_tx.clone();
-            let ctx = Arc::clone(&context);
-            workers.push(thread::spawn(move || worker_loop(rx, tx, ctx)));
-        }
+            let ctx = Arc::clone(context);
+            let thread_pool = Arc::clone(pool);
 
-        Self {
-            context,
-            task_tx: Some(task_tx),
-            result_rx,
-            workers,
-            snapshots: HashMap::new(),
+            let handle = thread::Builder::new()
+                .name(format!("worldgen-worker-{id}"))
+                .spawn(move || worker_loop(q, tx, ctx, thread_pool))
+                .expect("Falha ao iniciar worker thread de worldgen");
+            workers.push(handle);
         }
+        workers
     }
 
     pub fn reset_with_seed(&mut self, seed: u64) {
         self.snapshots.clear();
-        // Drena resultados pendentes da seed anterior
-        while self.result_rx.try_recv().is_ok() {}
-        self.context = Arc::new(WorldGenContext::with_default_config(seed));
-        // Reinicia workers com o novo WorldGenContext imutável
         self.shutdown_workers();
 
-        let (task_tx, task_rx) = mpsc::channel::<StageTask>();
-        let (result_tx, result_rx) = mpsc::channel::<StageResult>();
-        let shared_rx = Arc::new(std::sync::Mutex::new(task_rx));
-
-        let num_workers = thread::available_parallelism()
-            .map(|n| n.get().saturating_sub(1).max(1))
-            .unwrap_or(2)
-            .min(4);
-
-        let mut workers = Vec::with_capacity(num_workers);
-        for _ in 0..num_workers {
-            let rx = Arc::clone(&shared_rx);
-            let tx = result_tx.clone();
-            let ctx = Arc::clone(&self.context);
-            workers.push(thread::spawn(move || worker_loop(rx, tx, ctx)));
+        while let Ok(res) = self.result_rx.try_recv() {
+            self.recycle_buffers(res.blocks, res.skylight);
         }
 
-        self.task_tx = Some(task_tx);
+        self.context = Arc::new(WorldGenContext::with_default_config(seed));
+        self.queue = Arc::new(SharedTaskQueue::new());
+        let (result_tx, result_rx) = mpsc::channel::<StageResult>();
+
+        self.workers = Self::spawn_workers(&self.context, &self.pool, &self.queue, &result_tx);
         self.result_rx = result_rx;
-        self.workers = workers;
+    }
+
+    /// Assinatura retrocompatível (1 argumento): prioriza estágios mais avançados.
+    #[inline]
+    pub fn try_dispatch(&self, task: StageTask) -> bool {
+        let stage_bonus = (task.target_stage as i32) * 2;
+        self.enqueue_with_score(task, -stage_bonus)
+    }
+
+    /// Despacha uma tarefa priorizada pela distância ao `player_chunk`.
+    #[inline]
+    pub fn try_dispatch_prioritized(&self, task: StageTask, player_chunk: ChunkCoord) -> bool {
+        let dx = task.coord.x - player_chunk.x;
+        let dz = task.coord.z - player_chunk.z;
+        let stage_bonus = (task.target_stage as i32) * 2;
+        let priority_score = (dx * dx + dz * dz) - stage_bonus;
+        self.enqueue_with_score(task, priority_score)
     }
 
     #[inline]
-    pub fn try_dispatch(&self, task: StageTask) -> bool {
-        if let Some(tx) = &self.task_tx {
-            tx.send(task).is_ok()
+    fn enqueue_with_score(&self, task: StageTask, priority_score: i32) -> bool {
+        if let Ok(mut heap) = self.queue.heap.lock() {
+            heap.push(PrioritizedTask {
+                priority_score,
+                task,
+            });
+            self.queue.cvar.notify_one();
+            true
         } else {
             false
+        }
+    }
+
+    /// Remove da fila tarefas de chunks que saíram do raio máximo enquanto o jogador se desloca.
+    pub fn prune_out_of_range(&self, player_chunk: ChunkCoord, max_radius: i32) {
+        let max_dist_sq = max_radius * max_radius;
+        if let Ok(mut heap) = self.queue.heap.lock() {
+            if heap.is_empty() {
+                return;
+            }
+            let retained: Vec<PrioritizedTask> = heap
+                .drain()
+                .filter(|item| {
+                    let dx = item.task.coord.x - player_chunk.x;
+                    let dz = item.task.coord.z - player_chunk.z;
+                    dx * dx + dz * dz <= max_dist_sq
+                })
+                .collect();
+            *heap = BinaryHeap::from(retained);
         }
     }
 
     #[inline]
     pub fn try_recv_result(&self) -> Option<StageResult> {
         self.result_rx.try_recv().ok()
+    }
+
+    /// Drena resultados prontos respeitando tanto o limite de quantidade quanto o orçamento de tempo
+    /// (ex: `Duration::from_micros(2500)`), evitando travamentos na thread principal.
+    pub fn drain_ready_budgeted(&self, budget: Duration) -> Vec<StageResult> {
+        let start = Instant::now();
+        let mut ready = Vec::with_capacity(MAX_INTEGRATE_PER_FRAME);
+
+        while ready.len() < MAX_INTEGRATE_PER_FRAME && start.elapsed() < budget {
+            match self.result_rx.try_recv() {
+                Ok(res) => ready.push(res),
+                Err(_) => break,
+            }
+        }
+        ready
+    }
+
+    /// Devolve buffers antigos ao pool quando um chunk é atualizado ou descarregado.
+    #[inline]
+    pub fn recycle_buffers(
+        &self,
+        blocks: Box<[BlockId; CHUNK_VOLUME]>,
+        light: Box<[u8; CHUNK_VOLUME]>,
+    ) {
+        self.pool
+            .release_chunk_data(PooledChunkData { blocks, light });
     }
 
     pub fn update_snapshot(&mut self, chunk: &Chunk) {
@@ -208,7 +324,8 @@ impl WorldGenPipeline {
     }
 
     fn shutdown_workers(&mut self) {
-        drop(self.task_tx.take());
+        self.queue.shutdown.store(true, AtomicOrdering::Release);
+        self.queue.cvar.notify_all();
         for handle in self.workers.drain(..) {
             let _ = handle.join();
         }
@@ -222,20 +339,33 @@ impl Drop for WorldGenPipeline {
 }
 
 fn worker_loop(
-    rx: Arc<std::sync::Mutex<Receiver<StageTask>>>,
+    queue: Arc<SharedTaskQueue>,
     tx: Sender<StageResult>,
     ctx: Arc<WorldGenContext>,
+    pool: Arc<ResourcePool>,
 ) {
     loop {
         let task = {
-            let Ok(guard) = rx.lock() else {
-                break;
+            let mut heap = match queue.heap.lock() {
+                Ok(guard) => guard,
+                Err(_) => break,
             };
-            guard.recv()
-        };
 
-        let Ok(task) = task else {
-            break;
+            while heap.is_empty() && !queue.shutdown.load(AtomicOrdering::Acquire) {
+                heap = match queue.cvar.wait(heap) {
+                    Ok(guard) => guard,
+                    Err(_) => return,
+                };
+            }
+
+            if queue.shutdown.load(AtomicOrdering::Acquire) && heap.is_empty() {
+                break;
+            }
+
+            match heap.pop() {
+                Some(pt) => pt.task,
+                None => continue,
+            }
         };
 
         // Ignora tarefas obsoletas caso o mundo tenha trocado de seed
@@ -244,7 +374,8 @@ fn worker_loop(
         }
 
         let (blocks, skylight) =
-            execute_stage(&ctx, task.coord, task.target_stage, &task.neighbors);
+            execute_stage_pooled(&ctx, &pool, task.coord, task.target_stage, &task.neighbors);
+
         if tx
             .send(StageResult {
                 seed: task.seed,
@@ -260,7 +391,7 @@ fn worker_loop(
     }
 }
 
-/// Executa puramente um único estágio do pipeline sobre os dados do chunk e sua janela 3x3.
+/// Assinatura retrocompatível (4 argumentos) para geração síncrona/direta.
 pub fn execute_stage(
     ctx: &WorldGenContext,
     coord: ChunkCoord,
@@ -277,23 +408,70 @@ pub fn execute_stage(
         .map(|s| s.skylight.clone())
         .unwrap_or_else(|| Box::new([MAX_SKYLIGHT; CHUNK_VOLUME]));
 
+    run_stage_logic(
+        ctx,
+        coord,
+        target_stage,
+        neighbors,
+        &mut blocks,
+        &mut skylight,
+    );
+    (blocks, skylight)
+}
+
+/// Executa um único estágio do pipeline reutilizando buffers pré-alocados do `ResourcePool`.
+pub fn execute_stage_pooled(
+    ctx: &WorldGenContext,
+    pool: &ResourcePool,
+    coord: ChunkCoord,
+    target_stage: ChunkStage,
+    neighbors: &NeighborWindow3x3,
+) -> (Box<[BlockId; CHUNK_VOLUME]>, Box<[u8; CHUNK_VOLUME]>) {
+    let mut pooled = pool.acquire_chunk_data();
+
+    if let Some(center) = &neighbors.chunks[1][1] {
+        pooled.blocks.copy_from_slice(&center.blocks[..]);
+        pooled.light.copy_from_slice(&center.skylight[..]);
+    } else {
+        pooled.light.fill(MAX_SKYLIGHT);
+    }
+
+    run_stage_logic(
+        ctx,
+        coord,
+        target_stage,
+        neighbors,
+        &mut pooled.blocks,
+        &mut pooled.light,
+    );
+
+    (pooled.blocks, pooled.light)
+}
+
+#[inline]
+fn run_stage_logic(
+    ctx: &WorldGenContext,
+    coord: ChunkCoord,
+    target_stage: ChunkStage,
+    neighbors: &NeighborWindow3x3,
+    blocks: &mut [BlockId; CHUNK_VOLUME],
+    skylight: &mut [u8; CHUNK_VOLUME],
+) {
     match target_stage {
         ChunkStage::Empty | ChunkStage::Ready => {}
         ChunkStage::BaseTerrain => {
-            stage_base_terrain(ctx, coord, &mut blocks);
+            stage_base_terrain(ctx, coord, blocks);
         }
         ChunkStage::Carved => {
-            stage_carve_caves(ctx, coord, neighbors, &mut blocks);
+            stage_carve_caves(ctx, coord, neighbors, blocks);
         }
         ChunkStage::Surfaced => {
-            stage_surface_rules(ctx, coord, neighbors, &mut blocks);
+            stage_surface_rules(ctx, coord, neighbors, blocks);
         }
         ChunkStage::Lit => {
-            stage_propagate_lighting(neighbors, &blocks, &mut skylight);
+            stage_propagate_lighting(neighbors, blocks, skylight);
         }
     }
-
-    (blocks, skylight)
 }
 
 #[inline(always)]
@@ -407,17 +585,10 @@ pub fn stage_base_terrain(
                     let ty = dy as f32 * INV_DY;
                     let y = y_base + dy;
 
-                    let c00 = c000 + (c100 - c000) * ty;
-                    let c10 = c010 + (c110 - c010) * ty;
-                    let c01 = c001 + (c101 - c001) * ty;
-                    let c11 = c011 + (c111 - c011) * ty;
-
-                    // Nota: interpolando Y primeiro (ty) nos 4 pilares verticais da célula:
                     let p00 = c000 + (c010 - c000) * ty;
                     let p10 = c100 + (c110 - c100) * ty;
                     let p01 = c001 + (c011 - c001) * ty;
                     let p11 = c101 + (c111 - c101) * ty;
-                    let _ = (c00, c10, c01, c11);
 
                     for dz in 0..DENSITY_CELL_Z {
                         let tz = dz as f32 * INV_DZ;
@@ -590,6 +761,15 @@ pub fn stage_propagate_lighting(
     }
 
     // 2. Relaxação de borda com luz dos vizinhos 3x3 (evita degraus escuros nas fronteiras de chunk)
+    const DIRS: [(i32, i32, i32); 6] = [
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+        (0, 1, 0),
+        (0, -1, 0),
+    ];
+
     for y in 0..CHUNK_HEIGHT {
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
@@ -601,16 +781,7 @@ pub fn stage_propagate_lighting(
                 let atten = if block == BlockId::Air { 1 } else { 2 };
                 let mut best = skylight[idx];
 
-                let dirs: [(i32, i32, i32); 6] = [
-                    (1, 0, 0),
-                    (-1, 0, 0),
-                    (0, 0, 1),
-                    (0, 0, -1),
-                    (0, 1, 0),
-                    (0, -1, 0),
-                ];
-
-                for (dx, dy, dz) in dirs {
+                for (dx, dy, dz) in DIRS {
                     let nx = x as i32 + dx;
                     let ny = y as i32 + dy;
                     let nz = z as i32 + dz;
